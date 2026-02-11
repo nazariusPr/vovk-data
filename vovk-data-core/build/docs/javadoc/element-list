@@ -1,8 +1,0 @@
-org.nazarius.VovkDataCore.annotations
-org.nazarius.VovkDataCore.api
-org.nazarius.VovkDataCore.engine.mapper
-org.nazarius.VovkDataCore.engine.scanner
-org.nazarius.VovkDataCore.engine.validator
-org.nazarius.VovkDataCore.enums
-org.nazarius.VovkDataCore.metadata
-org.nazarius.VovkDataCore.utils
