@@ -1,44 +1,83 @@
 package org.nazarius.VovkDataInMemory.engine.persister;
 
+import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKeyValue;
+import static org.nazarius.VovkDataInMemory.utils.InMemoryUtils.requireTable;
+
 import java.util.Collection;
+import java.util.List;
+import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.EntityValidator;
+import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataInMemory.api.InMemoryEntityPersister;
 import org.nazarius.VovkDataInMemory.api.Storage;
+import org.nazarius.VovkDataInMemory.api.Table;
 
 public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
     private EntityValidator validator;
+    private EntityMapper mapper;
 
-    public DefaultInMemoryEntityPersister(EntityValidator validator) {
+    public DefaultInMemoryEntityPersister(EntityValidator validator, EntityMapper mapper) {
         this.validator = validator;
+        this.mapper = mapper;
     }
 
     @Override
-    public <T> int delete(Storage source, TableMetadata<T> metadata, T entity) {
-        return 0;
+    public <T> int delete(Storage storage, TableMetadata<T> metadata, T entity) {
+        Object id = requirePrimaryKeyValue(metadata, entity);
+        return deleteById(storage, metadata, id);
     }
 
     @Override
-    public <T> int deleteById(Storage source, TableMetadata<T> metadata, Object id) {
-        return 0;
+    public <T> int deleteById(Storage storage, TableMetadata<T> metadata, Object id) {
+        Table table = requireTable(storage, metadata);
+        return table.deleteById(id);
     }
 
     @Override
-    public <T> int update(Storage source, TableMetadata<T> metadata, T entity) {
-        return 0;
+    public <T> int update(Storage storage, TableMetadata<T> metadata, T entity) {
+        validator.validateOrThrow(entity, metadata);
+
+        Table table = requireTable(storage, metadata);
+        Object id = requirePrimaryKeyValue(metadata, entity);
+        Row row = mapper.mapToRow(entity, metadata);
+
+        return table.update(id, row);
     }
 
     @Override
-    public <T> int insert(Storage source, TableMetadata<T> metadata, T entity) {
-        return 0;
+    public <T> int insert(Storage storage, TableMetadata<T> metadata, T entity) {
+        List<T> entities = List.of(entity);
+        return insert(storage, metadata, entities);
     }
 
     @Override
-    public <T> int insert(Storage source, TableMetadata<T> metadata, Collection<T> entity) {
-        return 0;
+    public <T> int insert(Storage storage, TableMetadata<T> metadata, Collection<T> entities) {
+        if (entities == null || entities.isEmpty()) {
+            return 0;
+        }
+
+        Table table = requireTable(storage, metadata);
+
+        int count = 0;
+
+        for (T entity : entities) {
+            validator.validateOrThrow(entity, metadata);
+
+            Object id = requirePrimaryKeyValue(metadata, entity);
+            Row row = mapper.mapToRow(entity, metadata);
+
+            count += table.insert(id, row);
+        }
+
+        return count;
     }
 
     public void setValidator(EntityValidator validator) {
         this.validator = validator;
+    }
+
+    public void setMapper(EntityMapper mapper) {
+        this.mapper = mapper;
     }
 }

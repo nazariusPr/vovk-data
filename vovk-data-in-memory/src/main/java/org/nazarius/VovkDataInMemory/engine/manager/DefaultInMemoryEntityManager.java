@@ -31,7 +31,7 @@ public class DefaultInMemoryEntityManager implements InMemoryEntityManager {
 
         this.scanner = DefaultEntityScanner.getInstance();
         this.reader = new DefaultInMemoryEntityReader(mapper);
-        this.persister = new DefaultInMemoryEntityPersister(validator);
+        this.persister = new DefaultInMemoryEntityPersister(validator, mapper);
         this.storage = storage;
     }
 

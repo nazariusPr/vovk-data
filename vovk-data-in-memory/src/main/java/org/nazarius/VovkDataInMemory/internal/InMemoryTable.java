@@ -56,6 +56,11 @@ public class InMemoryTable implements Table {
     }
 
     @Override
+    public int deleteById(Object id) {
+        return storage.remove(id) != null ? 1 : 0;
+    }
+
+    @Override
     public int deleteWhere(Predicate<Row> predicate) {
         int count = 0;
         Iterator<Map.Entry<Object, Row>> it = storage.entrySet().iterator();

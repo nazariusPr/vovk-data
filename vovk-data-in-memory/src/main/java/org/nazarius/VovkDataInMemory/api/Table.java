@@ -17,6 +17,8 @@ public interface Table {
 
     int delete(Row row);
 
+    int deleteById(Object id);
+
     int deleteWhere(Predicate<Row> predicate);
 
     Optional<Row> findById(Object id);

@@ -1,5 +1,7 @@
 package org.nazarius.VovkDataInMemory.engine.reader;
 
+import static org.nazarius.VovkDataInMemory.utils.InMemoryUtils.requireTable;
+
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -37,7 +39,6 @@ public class DefaultInMemoryEntityReader implements InMemoryEntityReader {
     @Override
     public <T> T findById(Storage storage, TableMetadata<T> metadata, Object id) {
         Table table = requireTable(storage, metadata);
-
         Optional<Row> optionalRow = table.findById(id);
 
         return optionalRow.map(row -> mapper.mapToEntity(row, metadata)).orElse(null);
@@ -101,16 +102,5 @@ public class DefaultInMemoryEntityReader implements InMemoryEntityReader {
 
     public void setMapper(EntityMapper mapper) {
         this.mapper = mapper;
-    }
-
-    private <T> Table requireTable(Storage storage, TableMetadata<T> metadata) {
-
-        String tableName = metadata.getTableName();
-
-        if (!storage.hasTable(tableName)) {
-            throw new IllegalStateException("Table not registered: " + tableName);
-        }
-
-        return storage.getTable(tableName);
     }
 }
