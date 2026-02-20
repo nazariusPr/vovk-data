@@ -23,6 +23,8 @@ import org.nazarius.VovkDataCore.engine.mapper.DataRow;
 import org.nazarius.VovkDataCore.engine.mapper.ListDataStore;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
+import org.nazarius.VovkDataCore.utils.Page;
+import org.nazarius.VovkDataCore.utils.Pageable;
 import org.nazarius.VovkDataFiles.api.FileEntityReader;
 
 public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
@@ -73,7 +75,29 @@ public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
     }
 
     @Override
-    public <T> List<T> read(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Predicate<T> predicate) {
+    public <T> Page<T> readPage(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Pageable pageable) {
+        List<T> allElems = findAll(descriptor, metadata);
+
+        int totalElems = allElems.size();
+        int pageSize = pageable.getSize();
+        int pageNumber = pageable.getPage();
+
+        // calculate start/end indices
+        int fromIndex = pageNumber * pageSize;
+        if (fromIndex >= totalElems) {
+            return new Page<>(List.of(), pageNumber, totalElems, (totalElems + pageSize - 1) / pageSize);
+        }
+
+        int toIndex = Math.min(fromIndex + pageSize, totalElems);
+        List<T> pageElems = allElems.subList(fromIndex, toIndex);
+
+        long totalPages = (long) Math.ceil((double) totalElems / pageSize);
+
+        return new Page<>(pageElems, pageNumber, totalElems, totalPages);
+    }
+
+    @Override
+    public <T> List<T> find(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Predicate<T> predicate) {
         return processCsv(descriptor, metadata, records -> {
             List<T> elems = new ArrayList<>();
 

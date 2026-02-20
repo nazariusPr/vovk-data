@@ -1,26 +1,27 @@
 package org.nazarius.VovkDataInMemory.api;
 
 import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
 import java.util.function.Predicate;
 import org.nazarius.VovkDataCore.api.DataStore;
 import org.nazarius.VovkDataCore.api.Row;
-import org.nazarius.VovkDataCore.metadata.TableMetadata;
 
 public interface Table {
-    <T> TableMetadata<T> getMetadata();
 
-    int insert(Row row);
+    int insert(Object id, Row row);
 
-    int insertAll(Collection<Row> rows);
+    int insertAll(Map<Object, Row> rowsWithIds);
 
-    int update(Row row);
-
-    int deleteById(Object id);
+    int update(Object id, Row row);
 
     int delete(Row row);
 
+    int deleteWhere(Predicate<Row> predicate);
+
     Optional<Row> findById(Object id);
+
+    Optional<Row> findFirst(Predicate<Row> predicate);
 
     Collection<Row> findAll();
 

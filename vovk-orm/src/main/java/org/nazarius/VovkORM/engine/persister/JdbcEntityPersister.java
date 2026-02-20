@@ -15,7 +15,6 @@ import java.util.UUID;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.engine.mapper.DataRow;
-import org.nazarius.VovkDataCore.engine.validator.ValidationResult;
 import org.nazarius.VovkDataCore.enums.GenerationType;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
@@ -83,7 +82,7 @@ public class JdbcEntityPersister implements SqlEntityPersister {
 
     @Override
     public <T> int update(Connection connection, TableMetadata<T> metadata, T entity) {
-        validateOrThrow(entity, metadata);
+        validator.validateOrThrow(entity, metadata);
 
         ColumnMetadata primaryKey = requirePrimaryKey(metadata);
         Object id = requirePrimaryKeyValue(metadata, entity);
@@ -100,7 +99,7 @@ public class JdbcEntityPersister implements SqlEntityPersister {
 
     @Override
     public <T> int update(Connection connection, TableMetadata<T> metadata, T entity, Where where) {
-        validateOrThrow(entity, metadata);
+        validator.validateOrThrow(entity, metadata);
 
         Update update = buildUpdateStatement(entity, metadata, where);
         return update(connection, update);
@@ -118,7 +117,7 @@ public class JdbcEntityPersister implements SqlEntityPersister {
         }
 
         for (T entity : entities) {
-            validateOrThrow(entity, metadata);
+            validator.validateOrThrow(entity, metadata);
         }
 
         Insert insert = buildInsertStatement(entities, metadata);
@@ -184,14 +183,6 @@ public class JdbcEntityPersister implements SqlEntityPersister {
         }
 
         return insert;
-    }
-
-    private <T> void validateOrThrow(T entity, TableMetadata<T> metadata) {
-        ValidationResult result = validator.validate(entity, metadata);
-        if (!result.isValid()) {
-            throw new IllegalArgumentException(
-                    "Validation failed for " + metadata.getClazz().getSimpleName() + ": " + result.getMessage());
-        }
     }
 
     private int executePersistAction(Connection connection, String tableName, SQLBuilder sql) {

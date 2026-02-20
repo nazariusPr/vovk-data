@@ -73,39 +73,39 @@ public class JdbcEntityManager implements SqlEntityManager {
     public <T> T findById(Object id, Class<T> clazz) {
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
-            return reader.readById(conn, metadata, id);
+            return reader.findById(conn, metadata, id);
         });
     }
 
     @Override
-    public <T> List<T> read(String select, Class<T> clazz) {
+    public <T> List<T> find(String select, Class<T> clazz) {
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
-            return reader.read(conn, metadata, select);
+            return reader.find(conn, metadata, select);
         });
     }
 
     @Override
-    public <T> List<T> read(Select select, Class<T> clazz) {
+    public <T> List<T> find(Select select, Class<T> clazz) {
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
-            return reader.read(conn, metadata, select);
+            return reader.find(conn, metadata, select);
         });
     }
 
     @Override
-    public <T> List<T> read(Where where, Class<T> clazz) {
+    public <T> List<T> find(Where where, Class<T> clazz) {
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
-            return reader.read(conn, metadata, where);
+            return reader.find(conn, metadata, where);
         });
     }
 
     @Override
-    public <T> Page<T> read(Where where, Pageable pageable, Class<T> clazz) {
+    public <T> Page<T> find(Where where, Pageable pageable, Class<T> clazz) {
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
-            return reader.read(conn, metadata, where, pageable);
+            return reader.find(conn, metadata, where, pageable);
         });
     }
 
@@ -150,7 +150,7 @@ public class JdbcEntityManager implements SqlEntityManager {
     public <T> List<T> findAll(Class<T> clazz) {
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
-            return reader.readAll(conn, metadata);
+            return reader.findAll(conn, metadata);
         });
     }
 

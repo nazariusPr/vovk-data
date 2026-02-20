@@ -2,6 +2,8 @@ package org.nazarius.VovkDataCore.api;
 
 import java.util.Collection;
 import java.util.List;
+import org.nazarius.VovkDataCore.utils.Page;
+import org.nazarius.VovkDataCore.utils.Pageable;
 
 public interface EntityManager {
     <T> int save(T entity, Class<T> clazz);
@@ -9,6 +11,8 @@ public interface EntityManager {
     <T> int saveAll(Collection<T> entities, Class<T> clazz);
 
     <T> int update(T entity, Class<T> clazz);
+
+    <T> Page<T> readPage(Pageable pageable, Class<T> clazz);
 
     <T> List<T> findAll(Class<T> clazz);
 

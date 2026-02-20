@@ -1,6 +1,5 @@
 package org.nazarius.VovkDataFiles.csv;
 
-import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -15,6 +14,8 @@ import org.nazarius.VovkDataCore.engine.mapper.DefaultEntityMapper;
 import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
 import org.nazarius.VovkDataCore.engine.validator.DefaultEntityValidator;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
+import org.nazarius.VovkDataCore.utils.Page;
+import org.nazarius.VovkDataCore.utils.Pageable;
 import org.nazarius.VovkDataFiles.api.FileEntityManager;
 
 public class CsvEntityManager implements FileEntityManager<CsvFileDescriptor> {
@@ -24,11 +25,7 @@ public class CsvEntityManager implements FileEntityManager<CsvFileDescriptor> {
 
     private final Map<Class<?>, CsvFileDescriptor> registeredFiles = new ConcurrentHashMap<>();
 
-    public CsvEntityManager(Path path) {
-        this(path, true);
-    }
-
-    public CsvEntityManager(Path path, boolean hasHeader) {
+    public CsvEntityManager() {
         EntityMapper mapper = new DefaultEntityMapper();
         EntityValidator validator = new DefaultEntityValidator();
 
@@ -62,6 +59,14 @@ public class CsvEntityManager implements FileEntityManager<CsvFileDescriptor> {
     }
 
     @Override
+    public <T> Page<T> readPage(Pageable pageable, Class<T> clazz) {
+        TableMetadata<T> metadata = scanner.scan(clazz);
+        CsvFileDescriptor descriptor = descriptorFor(clazz);
+
+        return reader.readPage(descriptor, metadata, pageable);
+    }
+
+    @Override
     public <T> List<T> findAll(Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
         CsvFileDescriptor descriptor = descriptorFor(clazz);
@@ -80,7 +85,7 @@ public class CsvEntityManager implements FileEntityManager<CsvFileDescriptor> {
         TableMetadata<T> metadata = scanner.scan(clazz);
         CsvFileDescriptor descriptor = descriptorFor(clazz);
 
-        return reader.read(descriptor, metadata, predicate);
+        return reader.find(descriptor, metadata, predicate);
     }
 
     @Override
@@ -125,7 +130,10 @@ public class CsvEntityManager implements FileEntityManager<CsvFileDescriptor> {
 
     @Override
     public <T> boolean register(CsvFileDescriptor descriptor, Class<T> clazz) {
-        registeredFiles.put(clazz, descriptor);
+        CsvFileDescriptor existing = registeredFiles.putIfAbsent(clazz, descriptor);
+        if (existing != null) {
+            throw new IllegalStateException("CSV file already registered for " + clazz.getSimpleName());
+        }
         return true;
     }
 

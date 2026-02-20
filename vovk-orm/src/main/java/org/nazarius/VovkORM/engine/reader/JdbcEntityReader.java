@@ -42,7 +42,7 @@ public class JdbcEntityReader implements SqlEntityReader {
     }
 
     @Override
-    public <T> List<T> readAll(Connection connection, TableMetadata<T> metadata) {
+    public <T> List<T> findAll(Connection connection, TableMetadata<T> metadata) {
         final String TABLE = metadata.getTableName();
         final String[] COLUMNS = getColumnNames(metadata);
 
@@ -52,11 +52,11 @@ public class JdbcEntityReader implements SqlEntityReader {
 
     @Override
     public <T> Page<T> readPage(Connection connection, TableMetadata<T> metadata, Pageable pageable) {
-        return read(connection, metadata, null, pageable);
+        return find(connection, metadata, null, pageable);
     }
 
     @Override
-    public <T> T readById(Connection connection, TableMetadata<T> metadata, Object id) {
+    public <T> T findById(Connection connection, TableMetadata<T> metadata, Object id) {
         ColumnMetadata primaryKey = requirePrimaryKey(metadata);
 
         final String TABLE = metadata.getTableName();
@@ -87,17 +87,17 @@ public class JdbcEntityReader implements SqlEntityReader {
     }
 
     @Override
-    public <T> List<T> read(Connection connection, TableMetadata<T> metadata, String sql) {
+    public <T> List<T> find(Connection connection, TableMetadata<T> metadata, String sql) {
         return executeSelect(connection, metadata, sql);
     }
 
     @Override
-    public <T> List<T> read(Connection connection, TableMetadata<T> metadata, Select select) {
+    public <T> List<T> find(Connection connection, TableMetadata<T> metadata, Select select) {
         return executeSelect(connection, metadata, select);
     }
 
     @Override
-    public <T> List<T> read(Connection connection, TableMetadata<T> metadata, Where where) {
+    public <T> List<T> find(Connection connection, TableMetadata<T> metadata, Where where) {
         final String TABLE = metadata.getTableName();
         final String[] COLUMNS = getColumnNames(metadata);
 
@@ -107,7 +107,7 @@ public class JdbcEntityReader implements SqlEntityReader {
     }
 
     @Override
-    public <T> Page<T> read(Connection connection, TableMetadata<T> metadata, Where where, Pageable pageable) {
+    public <T> Page<T> find(Connection connection, TableMetadata<T> metadata, Where where, Pageable pageable) {
         if (pageable == null) {
             throw new IllegalArgumentException("Pageable must not be null");
         }

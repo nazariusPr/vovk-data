@@ -12,15 +12,13 @@ import org.nazarius.VovkORM.sql.builder.Update;
 import org.nazarius.VovkORM.sql.common.Where;
 
 public interface SqlEntityManager extends EntityManager {
-    <T> Page<T> readPage(Pageable pageable, Class<T> clazz);
+    <T> List<T> find(String select, Class<T> clazz);
 
-    <T> List<T> read(String select, Class<T> clazz);
+    <T> List<T> find(Select select, Class<T> clazz);
 
-    <T> List<T> read(Select select, Class<T> clazz);
+    <T> List<T> find(Where where, Class<T> clazz);
 
-    <T> List<T> read(Where where, Class<T> clazz);
-
-    <T> Page<T> read(Where where, Pageable pageable, Class<T> clazz);
+    <T> Page<T> find(Where where, Pageable pageable, Class<T> clazz);
 
     Row fetchRow(Select select);
 

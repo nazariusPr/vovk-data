@@ -18,7 +18,6 @@ import org.apache.commons.csv.CSVPrinter;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
-import org.nazarius.VovkDataCore.engine.validator.ValidationResult;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataFiles.api.FileDescriptor;
@@ -75,7 +74,7 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
 
     @Override
     public <T> int update(CsvFileDescriptor descriptor, TableMetadata<T> metadata, T entity) {
-        validateOrThrow(entity, metadata);
+        validator.validateOrThrow(entity, metadata);
 
         ColumnMetadata primaryKey = requirePrimaryKey(metadata);
         Object id = requirePrimaryKeyValue(metadata, entity);
@@ -103,7 +102,7 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
         }
 
         for (T entity : entities) {
-            validateOrThrow(entity, metadata);
+            validator.validateOrThrow(entity, metadata);
         }
 
         return rewriteWithAppend(descriptor, metadata, entities);
@@ -201,13 +200,5 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
             values.add(val);
         }
         return values;
-    }
-
-    private <T> void validateOrThrow(T entity, TableMetadata<T> metadata) {
-        ValidationResult result = validator.validate(entity, metadata);
-        if (!result.isValid()) {
-            throw new IllegalArgumentException(
-                    "Validation failed for " + metadata.getClazz().getSimpleName() + ": " + result.getMessage());
-        }
     }
 }
