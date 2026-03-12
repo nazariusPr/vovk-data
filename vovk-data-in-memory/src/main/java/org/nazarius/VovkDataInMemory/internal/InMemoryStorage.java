@@ -29,4 +29,9 @@ public class InMemoryStorage implements Storage {
     public Table registerTable(String tableName) {
         return tables.computeIfAbsent(tableName, name -> new InMemoryTable());
     }
+
+    @Override
+    public void unregisterTable(String tableName) {
+        tables.remove(tableName);
+    }
 }

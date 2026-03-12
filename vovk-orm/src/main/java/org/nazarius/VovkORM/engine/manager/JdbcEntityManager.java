@@ -179,6 +179,14 @@ public class JdbcEntityManager implements SqlEntityManager {
     }
 
     @Override
+    public <T> int deleteAll(Class<T> clazz) {
+        return withConnection(conn -> {
+            TableMetadata<T> metadata = scanner.scan(clazz);
+            return persister.delete(conn, metadata);
+        });
+    }
+
+    @Override
     public int delete(String delete) {
         return withConnection(conn -> persister.delete(conn, delete));
     }

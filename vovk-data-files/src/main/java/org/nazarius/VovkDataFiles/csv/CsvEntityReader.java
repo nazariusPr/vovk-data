@@ -3,9 +3,8 @@ package org.nazarius.VovkDataFiles.csv;
 import static org.nazarius.VovkDataCore.utils.GeneralUtils.convertValue;
 import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKey;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.nio.file.Files;
+import java.io.Reader;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -186,7 +185,7 @@ public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
         boolean hasHeader = descriptor.hasHeader();
         char delimiter = descriptor.getDelimiter();
 
-        try (BufferedReader reader = Files.newBufferedReader(path)) {
+        try (Reader reader = descriptor.getReader()) {
             List<String> columns = metadata.getColumns().values().stream()
                     .map(ColumnMetadata::getColumnName)
                     .toList();

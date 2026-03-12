@@ -8,12 +8,28 @@ public class CsvFileDescriptor extends FileDescriptor {
     private final boolean hasHeader;
     private final char delimiter; // optional, default ','
 
+    // Disk-based constructors
     public CsvFileDescriptor(Path path, boolean hasHeader) {
-        this(path, hasHeader, ',');
+        super(path);
+        this.hasHeader = hasHeader;
+        this.delimiter = ',';
     }
 
     public CsvFileDescriptor(Path path, boolean hasHeader, char delimiter) {
         super(path);
+        this.hasHeader = hasHeader;
+        this.delimiter = delimiter;
+    }
+
+    // In-memory constructors
+    public CsvFileDescriptor(byte[] inMemoryContent, boolean hasHeader) {
+        super(inMemoryContent);
+        this.hasHeader = hasHeader;
+        this.delimiter = ',';
+    }
+
+    public CsvFileDescriptor(byte[] inMemoryContent, boolean hasHeader, char delimiter) {
+        super(inMemoryContent);
         this.hasHeader = hasHeader;
         this.delimiter = delimiter;
     }

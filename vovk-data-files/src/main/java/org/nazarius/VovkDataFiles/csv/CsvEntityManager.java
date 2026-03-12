@@ -113,6 +113,14 @@ public class CsvEntityManager implements FileEntityManager<CsvFileDescriptor> {
     }
 
     @Override
+    public <T> int deleteAll(Class<T> clazz) {
+        TableMetadata<T> metadata = scanner.scan(clazz);
+        CsvFileDescriptor descriptor = descriptorFor(clazz);
+
+        return persister.delete(descriptor, metadata);
+    }
+
+    @Override
     public <T> int delete(Predicate<T> predicate, Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
         CsvFileDescriptor descriptor = descriptorFor(clazz);
@@ -135,6 +143,12 @@ public class CsvEntityManager implements FileEntityManager<CsvFileDescriptor> {
             throw new IllegalStateException("CSV file already registered for " + clazz.getSimpleName());
         }
         return true;
+    }
+
+    @Override
+    public <T> boolean unregister(Class<T> clazz) {
+        CsvFileDescriptor removed = registeredFiles.remove(clazz);
+        return removed != null;
     }
 
     public void setScanner(EntityScanner scanner) {

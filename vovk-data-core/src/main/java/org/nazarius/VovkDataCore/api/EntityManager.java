@@ -24,4 +24,6 @@ public interface EntityManager {
     <T> int deleteById(Object id, Class<T> clazz);
 
     <T> int delete(T entity, Class<T> clazz);
+
+    <T> int deleteAll(Class<T> clazz);
 }

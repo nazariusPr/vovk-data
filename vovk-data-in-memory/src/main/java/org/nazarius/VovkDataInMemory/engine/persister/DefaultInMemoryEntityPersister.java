@@ -29,6 +29,12 @@ public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
     }
 
     @Override
+    public <T> int delete(Storage storage, TableMetadata<T> metadata) {
+        Table table = requireTable(storage, metadata);
+        return table.deleteWhere(entity -> true);
+    }
+
+    @Override
     public <T> int deleteById(Storage storage, TableMetadata<T> metadata, Object id) {
         Table table = requireTable(storage, metadata);
         return table.deleteById(id);

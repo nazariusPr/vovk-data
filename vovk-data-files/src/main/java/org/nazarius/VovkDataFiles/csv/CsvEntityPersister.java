@@ -68,6 +68,11 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
     }
 
     @Override
+    public <T> int delete(CsvFileDescriptor descriptor, TableMetadata<T> metadata) {
+        return delete(descriptor, metadata, (Predicate<T>) entity -> true);
+    }
+
+    @Override
     public <T> int delete(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Predicate<T> predicate) {
         return rewriteWithDelete(descriptor, metadata, predicate);
     }

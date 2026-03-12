@@ -10,4 +10,6 @@ public interface FileEntityManager<D extends FileDescriptor> extends EntityManag
     <T> Row fetchRow(Predicate<T> predicate, Class<T> clazz);
 
     <T> boolean register(D descriptor, Class<T> clazz);
+
+    <T> boolean unregister(Class<T> clazz);
 }

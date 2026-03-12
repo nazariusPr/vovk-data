@@ -59,6 +59,13 @@ public class JdbcEntityPersister implements SqlEntityPersister {
     }
 
     @Override
+    public <T> int delete(Connection connection, TableMetadata<T> metadata) {
+        Delete sql = Delete.delete().from(metadata.getTableName());
+
+        return delete(connection, sql);
+    }
+
+    @Override
     public int delete(Connection connection, String delete) {
         return withStatement(connection, delete, stmt -> {
             try {

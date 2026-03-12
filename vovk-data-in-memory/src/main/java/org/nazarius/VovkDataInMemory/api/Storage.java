@@ -10,4 +10,6 @@ public interface Storage {
     Collection<Table> getTables();
 
     Table registerTable(String tableName);
+
+    void unregisterTable(String tableName);
 }

@@ -1,5 +1,11 @@
 package org.nazarius.VovkDataCore.utils;
 
+import java.sql.Date;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.UUID;
 
 public class GeneralUtils {
@@ -62,6 +68,18 @@ public class GeneralUtils {
             if (targetType == UUID.class) {
                 return UUID.fromString(str);
             }
+
+            // Date parsing
+            if (targetType == LocalDate.class) {
+                return LocalDate.parse(str);
+            }
+            if (targetType == LocalDateTime.class) {
+                return LocalDateTime.parse(str);
+            }
+            if (targetType == Instant.class) {
+                return Instant.parse(str);
+            }
+
             if (targetType.isEnum()) {
                 return Enum.valueOf((Class<? extends Enum>) targetType, str);
             }
@@ -88,11 +106,52 @@ public class GeneralUtils {
             }
         }
 
+        // SQL Date → Java Time
+        if (value instanceof Date sqlDate) {
+            if (targetType == LocalDate.class) {
+                return sqlDate.toLocalDate();
+            }
+            if (targetType == LocalDateTime.class) {
+                return sqlDate.toLocalDate().atStartOfDay();
+            }
+            if (targetType == java.util.Date.class) {
+                return new java.util.Date(sqlDate.getTime());
+            }
+        }
+
+        // SQL Timestamp → Java Time
+        if (value instanceof Timestamp ts) {
+            if (targetType == LocalDateTime.class) {
+                return ts.toLocalDateTime();
+            }
+            if (targetType == LocalDate.class) {
+                return ts.toLocalDateTime().toLocalDate();
+            }
+            if (targetType == Instant.class) {
+                return ts.toInstant();
+            }
+            if (targetType == java.util.Date.class) {
+                return new java.util.Date(ts.getTime());
+            }
+        }
+
+        // util.Date → Java Time
+        if (value instanceof java.util.Date date) {
+            if (targetType == LocalDate.class) {
+                return date.toInstant().atZone(ZoneId.systemDefault()).toLocalDate();
+            }
+            if (targetType == LocalDateTime.class) {
+                return date.toInstant().atZone(ZoneId.systemDefault()).toLocalDateTime();
+            }
+            if (targetType == Instant.class) {
+                return date.toInstant();
+            }
+        }
+
         if (targetType.isEnum() && value instanceof Enum<?> e) {
             return Enum.valueOf((Class<? extends Enum>) targetType, e.name());
         }
 
-        // Fallback: try to return as-is, may throw exception
         return value;
     }
 }

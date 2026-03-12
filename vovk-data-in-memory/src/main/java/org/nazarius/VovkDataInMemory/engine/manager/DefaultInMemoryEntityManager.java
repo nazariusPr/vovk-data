@@ -90,6 +90,12 @@ public class DefaultInMemoryEntityManager implements InMemoryEntityManager {
     }
 
     @Override
+    public <T> int deleteAll(Class<T> clazz) {
+        TableMetadata<T> metadata = scanner.scan(clazz);
+        return persister.delete(storage, metadata);
+    }
+
+    @Override
     public <T> boolean register(Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
         String tableName = metadata.getTableName();
@@ -99,6 +105,19 @@ public class DefaultInMemoryEntityManager implements InMemoryEntityManager {
         }
 
         storage.registerTable(tableName);
+        return true;
+    }
+
+    @Override
+    public <T> boolean unregister(Class<T> clazz) {
+        TableMetadata<T> metadata = scanner.scan(clazz);
+        String tableName = metadata.getTableName();
+
+        if (!storage.hasTable(tableName)) {
+            throw new IllegalStateException("Table is not registered for " + clazz.getSimpleName());
+        }
+
+        storage.unregisterTable(tableName);
         return true;
     }
 

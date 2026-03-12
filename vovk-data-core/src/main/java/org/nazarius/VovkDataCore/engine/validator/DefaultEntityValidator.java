@@ -4,6 +4,10 @@ import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.time.temporal.Temporal;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -92,13 +96,27 @@ public class DefaultEntityValidator implements EntityValidator {
 
         // Temporal validations (java.time types)
         if (value instanceof Temporal temporalVal) {
-            Instant now = Instant.now();
             Instant instantVal;
+
             try {
-                instantVal = Instant.from(temporalVal);
+                switch (temporalVal) {
+                    case Instant i -> instantVal = i;
+                    case LocalDateTime ldt -> instantVal =
+                            ldt.atZone(ZoneId.systemDefault()).toInstant();
+                    case LocalDate ld -> instantVal =
+                            ld.atStartOfDay(ZoneId.systemDefault()).toInstant();
+                    case ZonedDateTime zdt -> instantVal = zdt.toInstant();
+                    default -> {
+                        return "unsupported temporal type: "
+                                + temporalVal.getClass().getSimpleName();
+                    }
+                }
             } catch (Exception e) {
                 return "invalid temporal value";
             }
+
+            Instant now = Instant.now();
+
             if (v.isPast() && !instantVal.isBefore(now)) {
                 return "must be in the past";
             }
