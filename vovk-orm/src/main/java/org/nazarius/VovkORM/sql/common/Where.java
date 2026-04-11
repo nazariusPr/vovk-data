@@ -1,5 +1,7 @@
 package org.nazarius.VovkORM.sql.common;
 
+import java.util.Collection;
+
 public class Where {
     private final StringBuilder clause = new StringBuilder();
     private String currentColumn;
@@ -62,6 +64,16 @@ public class Where {
         return this;
     }
 
+    public Where in(Collection<?> values) {
+        appendInCondition("IN", values);
+        return this;
+    }
+
+    public Where notIn(Collection<?> values) {
+        appendInCondition("NOT IN", values);
+        return this;
+    }
+
     public Where and(String column) {
         clause.append(" AND");
         currentColumn = column;
@@ -88,15 +100,40 @@ public class Where {
             clause.append(" ");
         }
 
-        clause.append(currentColumn).append(" ").append(operator).append(" ");
+        clause.append(currentColumn).append(" ").append(operator).append(" ").append(formatValue(value));
+    }
 
+    private void appendInCondition(String operator, Collection<?> values) {
+        if (values == null || values.isEmpty()) {
+            throw new IllegalArgumentException("Values for " + operator + " must not be null or empty");
+        }
+
+        if (!clause.isEmpty()) {
+            clause.append(" ");
+        }
+
+        clause.append(currentColumn).append(" ").append(operator).append(" (");
+
+        boolean first = true;
+        for (Object value : values) {
+            if (!first) {
+                clause.append(", ");
+            }
+
+            clause.append(formatValue(value));
+            first = false;
+        }
+
+        clause.append(")");
+    }
+
+    private String formatValue(Object value) {
         if (value == null) {
-            clause.append("NULL");
+            return "NULL";
         } else if (value instanceof Number || value instanceof Boolean) {
-            clause.append(value);
+            return value.toString();
         } else {
-            // wrap strings and other objects in quotes
-            clause.append("'").append(value.toString().replace("'", "''")).append("'");
+            return "'" + value.toString().replace("'", "''") + "'";
         }
     }
 }

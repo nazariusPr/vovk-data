@@ -10,6 +10,8 @@ public interface EntityPersister<S> {
 
     <T> int deleteById(S source, TableMetadata<T> metadata, Object id);
 
+    <T> int deleteByIds(S source, TableMetadata<T> metadata, Collection<Object> ids);
+
     <T> int update(S source, TableMetadata<T> metadata, T entity);
 
     <T> int insert(S source, TableMetadata<T> metadata, T entity);

@@ -28,20 +28,12 @@ import org.nazarius.VovkDataFiles.api.FileEntityPersister;
 // 2. take into considerations headers before persist action
 public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor> {
     private final EntityValidator validator;
-    private CsvEntityReader reader;
-    private EntityMapper mapper;
+    private final CsvEntityReader reader;
+    private final EntityMapper mapper;
 
     public CsvEntityPersister(EntityValidator validator, CsvEntityReader reader, EntityMapper mapper) {
         this.validator = validator;
         this.reader = reader;
-        this.mapper = mapper;
-    }
-
-    public void setReader(CsvEntityReader reader) {
-        this.reader = reader;
-    }
-
-    public void setMapper(EntityMapper mapper) {
         this.mapper = mapper;
     }
 
@@ -58,6 +50,20 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
         return rewriteWithDelete(descriptor, metadata, entity -> {
             Object pkValue = primaryKey.getValue(entity);
             return pkValue != null && pkValue.equals(id);
+        });
+    }
+
+    @Override
+    public <T> int deleteByIds(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Collection<Object> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return 0;
+        }
+
+        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+
+        return rewriteWithDelete(descriptor, metadata, entity -> {
+            Object pkValue = primaryKey.getValue(entity);
+            return pkValue != null && ids.contains(pkValue);
         });
     }
 

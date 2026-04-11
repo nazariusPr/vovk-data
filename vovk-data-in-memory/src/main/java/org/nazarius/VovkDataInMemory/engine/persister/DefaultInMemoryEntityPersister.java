@@ -14,8 +14,8 @@ import org.nazarius.VovkDataInMemory.api.Storage;
 import org.nazarius.VovkDataInMemory.api.Table;
 
 public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
-    private EntityValidator validator;
-    private EntityMapper mapper;
+    private final EntityValidator validator;
+    private final EntityMapper mapper;
 
     public DefaultInMemoryEntityPersister(EntityValidator validator, EntityMapper mapper) {
         this.validator = validator;
@@ -38,6 +38,22 @@ public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
     public <T> int deleteById(Storage storage, TableMetadata<T> metadata, Object id) {
         Table table = requireTable(storage, metadata);
         return table.deleteById(id);
+    }
+
+    @Override
+    public <T> int deleteByIds(Storage storage, TableMetadata<T> metadata, Collection<Object> ids) {
+        if (ids == null || ids.isEmpty()) {
+            return 0;
+        }
+
+        Table table = requireTable(storage, metadata);
+
+        int count = 0;
+        for (Object id : ids) {
+            count += table.deleteById(id);
+        }
+
+        return count;
     }
 
     @Override
@@ -77,13 +93,5 @@ public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
         }
 
         return count;
-    }
-
-    public void setValidator(EntityValidator validator) {
-        this.validator = validator;
-    }
-
-    public void setMapper(EntityMapper mapper) {
-        this.mapper = mapper;
     }
 }

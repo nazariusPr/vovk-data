@@ -10,6 +10,9 @@ import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.EntityScanner;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
+import org.nazarius.VovkDataCore.dsl.AbstractQuery;
+import org.nazarius.VovkDataCore.dsl.DataStoreQuery;
+import org.nazarius.VovkDataCore.engine.cache.L1CacheManager;
 import org.nazarius.VovkDataCore.engine.mapper.DefaultEntityMapper;
 import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
 import org.nazarius.VovkDataCore.engine.validator.DefaultEntityValidator;
@@ -18,17 +21,20 @@ import org.nazarius.VovkDataCore.utils.Page;
 import org.nazarius.VovkDataCore.utils.Pageable;
 import org.nazarius.VovkDataFiles.api.FileEntityManager;
 
-public class CsvEntityManager implements FileEntityManager<CsvFileDescriptor> {
-    private EntityScanner scanner;
-    private CsvEntityReader reader;
-    private CsvEntityPersister persister;
+// TO DO : enhance usage of L1 cache
+public class CsvEntityManager extends L1CacheManager implements FileEntityManager<CsvFileDescriptor> {
+
+    private final EntityScanner scanner;
+    private final EntityMapper mapper;
+    private final CsvEntityReader reader;
+    private final CsvEntityPersister persister;
 
     private final Map<Class<?>, CsvFileDescriptor> registeredFiles = new ConcurrentHashMap<>();
 
     public CsvEntityManager() {
-        EntityMapper mapper = new DefaultEntityMapper();
         EntityValidator validator = new DefaultEntityValidator();
 
+        this.mapper = new DefaultEntityMapper();
         this.reader = new CsvEntityReader(mapper);
         this.persister = new CsvEntityPersister(validator, this.reader, mapper);
         this.scanner = DefaultEntityScanner.getInstance();
@@ -50,20 +56,22 @@ public class CsvEntityManager implements FileEntityManager<CsvFileDescriptor> {
         return persister.insert(descriptor, metadata, entities);
     }
 
-    @Override
-    public <T> int update(T entity, Class<T> clazz) {
+    public <T> T findById(Object id, Class<T> clazz) {
+        T cached = cacheGet(id, clazz);
+        if (cached != null) {
+            return cached;
+        }
+
         TableMetadata<T> metadata = scanner.scan(clazz);
         CsvFileDescriptor descriptor = descriptorFor(clazz);
 
-        return persister.update(descriptor, metadata, entity);
-    }
+        T entity = reader.findById(descriptor, metadata, id);
 
-    @Override
-    public <T> Page<T> readPage(Pageable pageable, Class<T> clazz) {
-        TableMetadata<T> metadata = scanner.scan(clazz);
-        CsvFileDescriptor descriptor = descriptorFor(clazz);
+        if (entity != null) {
+            cachePut(id, entity, clazz);
+        }
 
-        return reader.readPage(descriptor, metadata, pageable);
+        return entity;
     }
 
     @Override
@@ -74,11 +82,12 @@ public class CsvEntityManager implements FileEntityManager<CsvFileDescriptor> {
         return reader.findAll(descriptor, metadata);
     }
 
-    public <T> T findById(Object id, Class<T> clazz) {
+    @Override
+    public <T> Page<T> readPage(Pageable pageable, Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
         CsvFileDescriptor descriptor = descriptorFor(clazz);
 
-        return reader.findById(descriptor, metadata, id);
+        return reader.readPage(descriptor, metadata, pageable);
     }
 
     public <T> List<T> read(Predicate<T> predicate, Class<T> clazz) {
@@ -97,11 +106,42 @@ public class CsvEntityManager implements FileEntityManager<CsvFileDescriptor> {
     }
 
     @Override
+    public <T> int update(T entity, Class<T> clazz) {
+        TableMetadata<T> metadata = scanner.scan(clazz);
+        CsvFileDescriptor descriptor = descriptorFor(clazz);
+
+        int result = persister.update(descriptor, metadata, entity);
+
+        Object id = metadata.getPrimaryKey().getValue(entity);
+        cachePut(id, entity, clazz);
+
+        return result;
+    }
+
+    @Override
     public <T> int deleteById(Object id, Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
         CsvFileDescriptor descriptor = descriptorFor(clazz);
 
-        return persister.deleteById(descriptor, metadata, id);
+        int result = persister.deleteById(descriptor, metadata, id);
+
+        cacheEvict(id, clazz);
+
+        return result;
+    }
+
+    @Override
+    public <T> int deleteByIds(Collection<Object> ids, Class<T> clazz) {
+        TableMetadata<T> metadata = scanner.scan(clazz);
+        CsvFileDescriptor descriptor = descriptorFor(clazz);
+
+        int result = persister.deleteByIds(descriptor, metadata, ids);
+
+        for (Object id : ids) {
+            cacheEvict(id, clazz);
+        }
+
+        return result;
     }
 
     @Override
@@ -109,7 +149,12 @@ public class CsvEntityManager implements FileEntityManager<CsvFileDescriptor> {
         TableMetadata<T> metadata = scanner.scan(clazz);
         CsvFileDescriptor descriptor = descriptorFor(clazz);
 
-        return persister.delete(descriptor, metadata, entity);
+        Object id = metadata.getPrimaryKey().getValue(entity);
+        int result = persister.delete(descriptor, metadata, entity);
+
+        cacheEvict(id, clazz);
+
+        return result;
     }
 
     @Override
@@ -117,7 +162,11 @@ public class CsvEntityManager implements FileEntityManager<CsvFileDescriptor> {
         TableMetadata<T> metadata = scanner.scan(clazz);
         CsvFileDescriptor descriptor = descriptorFor(clazz);
 
-        return persister.delete(descriptor, metadata);
+        int result = persister.delete(descriptor, metadata);
+
+        cacheClear(clazz);
+
+        return result;
     }
 
     @Override
@@ -125,7 +174,17 @@ public class CsvEntityManager implements FileEntityManager<CsvFileDescriptor> {
         TableMetadata<T> metadata = scanner.scan(clazz);
         CsvFileDescriptor descriptor = descriptorFor(clazz);
 
-        return persister.delete(descriptor, metadata, predicate);
+        int result = persister.delete(descriptor, metadata, predicate);
+
+        cacheClear(clazz);
+
+        return result;
+    }
+
+    @Override
+    public <T> AbstractQuery<T> query(Class<T> clazz) {
+        TableMetadata<T> metadata = scanner.scan(clazz);
+        return new DataStoreQuery<>(this, mapper, metadata, clazz);
     }
 
     @Override
@@ -149,18 +208,6 @@ public class CsvEntityManager implements FileEntityManager<CsvFileDescriptor> {
     public <T> boolean unregister(Class<T> clazz) {
         CsvFileDescriptor removed = registeredFiles.remove(clazz);
         return removed != null;
-    }
-
-    public void setScanner(EntityScanner scanner) {
-        this.scanner = scanner;
-    }
-
-    public void setReader(CsvEntityReader reader) {
-        this.reader = reader;
-    }
-
-    public void setPersister(CsvEntityPersister persister) {
-        this.persister = persister;
     }
 
     private <T> CsvFileDescriptor descriptorFor(Class<T> clazz) {

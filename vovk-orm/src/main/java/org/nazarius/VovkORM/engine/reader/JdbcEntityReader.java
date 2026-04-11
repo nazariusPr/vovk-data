@@ -29,16 +29,12 @@ import org.nazarius.VovkORM.sql.common.Where;
 import org.nazarius.VovkORM.sql.dialect.Dialect;
 
 public class JdbcEntityReader implements SqlEntityReader {
-    private EntityMapper mapper;
+    private final EntityMapper mapper;
     private final Dialect dialect;
 
     public JdbcEntityReader(EntityMapper mapper, Dialect dialect) {
         this.mapper = mapper;
         this.dialect = dialect;
-    }
-
-    public void setMapper(EntityMapper mapper) {
-        this.mapper = mapper;
     }
 
     @Override

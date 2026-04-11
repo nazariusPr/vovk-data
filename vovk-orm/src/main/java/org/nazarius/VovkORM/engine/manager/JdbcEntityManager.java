@@ -1,5 +1,7 @@
 package org.nazarius.VovkORM.engine.manager;
 
+import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKeyValue;
+
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Collection;
@@ -11,6 +13,9 @@ import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.EntityScanner;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
+import org.nazarius.VovkDataCore.dsl.AbstractQuery;
+import org.nazarius.VovkDataCore.dsl.DataStoreQuery;
+import org.nazarius.VovkDataCore.engine.cache.L1CacheManager;
 import org.nazarius.VovkDataCore.engine.mapper.DefaultEntityMapper;
 import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
 import org.nazarius.VovkDataCore.engine.validator.DefaultEntityValidator;
@@ -30,20 +35,22 @@ import org.nazarius.VovkORM.sql.dialect.Dialect;
 import org.nazarius.VovkORM.sql.dialect.DialectFactory;
 
 // TO DO : enhance exception handling
-public class JdbcEntityManager implements SqlEntityManager {
+// TO DO : enhance usage of L1 cache
+public class JdbcEntityManager extends L1CacheManager implements SqlEntityManager {
     private final DataSource dataSource;
-    private EntityScanner scanner;
-    private SqlEntityReader reader;
-    private SqlEntityPersister persister;
+    private final EntityScanner scanner;
+    private final SqlEntityReader reader;
+    private final SqlEntityPersister persister;
+    private final EntityMapper mapper;
 
     public JdbcEntityManager(DataSource dataSource) {
         this.dataSource = dataSource;
         try (Connection conn = dataSource.getConnection()) {
             Dialect dialect = DialectFactory.from(conn);
 
-            EntityMapper mapper = new DefaultEntityMapper();
             EntityValidator validator = new DefaultEntityValidator();
 
+            this.mapper = new DefaultEntityMapper();
             this.scanner = DefaultEntityScanner.getInstance();
             this.reader = new JdbcEntityReader(mapper, dialect);
             this.persister = new JdbcEntityPersister(validator, dialect);
@@ -71,10 +78,31 @@ public class JdbcEntityManager implements SqlEntityManager {
 
     @Override
     public <T> T findById(Object id, Class<T> clazz) {
+        // Check L1 cache first
+        T cached = cacheGet(id, clazz);
+        if (cached != null) {
+            return cached;
+        }
+
+        // Load from db
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
-            return reader.findById(conn, metadata, id);
+            T entity = reader.findById(conn, metadata, id);
+
+            // Store in L1 cache
+            if (entity != null) {
+                cachePut(id, entity, clazz);
+            }
+
+            return entity;
         });
+    }
+
+    // TO DO : implement Query, specific to DB
+    @Override
+    public <T> AbstractQuery<T> query(Class<T> clazz) {
+        TableMetadata<T> metadata = scanner.scan(clazz);
+        return new DataStoreQuery<>(this, mapper, metadata, clazz);
     }
 
     @Override
@@ -129,19 +157,30 @@ public class JdbcEntityManager implements SqlEntityManager {
     public <T> int update(T entity, Class<T> clazz) {
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
-            return persister.update(conn, metadata, entity);
+
+            int result = persister.update(conn, metadata, entity);
+
+            Object id = requirePrimaryKeyValue(metadata, entity);
+            cachePut(id, entity, clazz);
+
+            return result;
         });
     }
 
     @Override
     public int update(Update update) {
-        return withConnection(conn -> persister.update(conn, update));
+        return withConnection(conn -> {
+            int result = persister.update(conn, update);
+            cacheClearAll();
+            return result;
+        });
     }
 
     @Override
     public <T> int update(T entity, Where where, Class<T> clazz) {
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
+            cacheClearAll();
             return persister.update(conn, metadata, entity, where);
         });
     }
@@ -166,7 +205,25 @@ public class JdbcEntityManager implements SqlEntityManager {
     public <T> int deleteById(Object id, Class<T> clazz) {
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
-            return persister.deleteById(conn, metadata, id);
+            int result = persister.deleteById(conn, metadata, id);
+
+            cacheEvict(id, clazz);
+
+            return result;
+        });
+    }
+
+    @Override
+    public <T> int deleteByIds(Collection<Object> ids, Class<T> clazz) {
+        return withConnection(conn -> {
+            TableMetadata<T> metadata = scanner.scan(clazz);
+            int result = persister.deleteByIds(conn, metadata, ids);
+
+            for (Object id : ids) {
+                cacheEvict(id, clazz);
+            }
+
+            return result;
         });
     }
 
@@ -174,7 +231,12 @@ public class JdbcEntityManager implements SqlEntityManager {
     public <T> int delete(T entity, Class<T> clazz) {
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
-            return persister.delete(conn, metadata, entity);
+            Object id = requirePrimaryKeyValue(metadata, entity);
+            int result = persister.delete(conn, metadata, entity);
+
+            cacheEvict(id, clazz);
+
+            return result;
         });
     }
 
@@ -182,38 +244,39 @@ public class JdbcEntityManager implements SqlEntityManager {
     public <T> int deleteAll(Class<T> clazz) {
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
-            return persister.delete(conn, metadata);
+            int result = persister.delete(conn, metadata);
+
+            cacheClear(clazz);
+
+            return result;
         });
     }
 
     @Override
     public int delete(String delete) {
-        return withConnection(conn -> persister.delete(conn, delete));
+        return withConnection(conn -> {
+            int result = persister.delete(conn, delete);
+            cacheClearAll();
+            return result;
+        });
     }
 
     @Override
     public int delete(Delete delete) {
-        return withConnection(conn -> persister.delete(conn, delete));
+        return withConnection(conn -> {
+            int result = persister.delete(conn, delete);
+            cacheClearAll();
+            return result;
+        });
     }
 
     @Override
     public <T> int delete(Where where, Class<T> clazz) {
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
+            cacheClearAll();
             return persister.delete(conn, metadata, where);
         });
-    }
-
-    public void setScanner(EntityScanner scanner) {
-        this.scanner = scanner;
-    }
-
-    public void setReader(SqlEntityReader reader) {
-        this.reader = reader;
-    }
-
-    public void setPersister(SqlEntityPersister persister) {
-        this.persister = persister;
     }
 
     private <T> T withConnection(Function<Connection, T> action) {

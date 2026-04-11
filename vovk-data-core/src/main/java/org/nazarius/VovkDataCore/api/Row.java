@@ -15,6 +15,11 @@ public interface Row {
         throw new UnsupportedOperationException("Index-based access is not supported by this Row implementation");
     }
 
+    default Object getId() {
+        throw new UnsupportedOperationException(
+                "This Row implementation does not support ID access. Use a primary key-aware Row or access fields by column name.");
+    }
+
     default boolean isNull(String column) {
         return get(column) == null;
     }

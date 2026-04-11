@@ -2,10 +2,15 @@ package org.nazarius.VovkDataInMemory.engine.manager;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import org.nazarius.VovkDataCore.api.DataStore;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.EntityScanner;
 import org.nazarius.VovkDataCore.api.EntityValidator;
+import org.nazarius.VovkDataCore.dsl.AbstractQuery;
+import org.nazarius.VovkDataCore.dsl.DataStoreQuery;
+import org.nazarius.VovkDataCore.engine.cache.L1CacheManager;
 import org.nazarius.VovkDataCore.engine.mapper.DefaultEntityMapper;
 import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
 import org.nazarius.VovkDataCore.engine.validator.DefaultEntityValidator;
@@ -19,16 +24,21 @@ import org.nazarius.VovkDataInMemory.api.Storage;
 import org.nazarius.VovkDataInMemory.engine.persister.DefaultInMemoryEntityPersister;
 import org.nazarius.VovkDataInMemory.engine.reader.DefaultInMemoryEntityReader;
 
-public class DefaultInMemoryEntityManager implements InMemoryEntityManager {
-    private InMemoryEntityReader reader;
-    private InMemoryEntityPersister persister;
-    private EntityScanner scanner;
-    private Storage storage;
+// TO DO : enhance usage of L1 cache
+public class DefaultInMemoryEntityManager extends L1CacheManager implements InMemoryEntityManager {
+
+    private final InMemoryEntityReader reader;
+    private final InMemoryEntityPersister persister;
+    private final EntityScanner scanner;
+    private final EntityMapper mapper;
+    private final Storage storage;
+
+    private final Map<Class<?>, Map<Object, Object>> l1Cache = new ConcurrentHashMap<>();
 
     public DefaultInMemoryEntityManager(Storage storage) {
-        EntityMapper mapper = new DefaultEntityMapper();
         EntityValidator validator = new DefaultEntityValidator();
 
+        this.mapper = new DefaultEntityMapper();
         this.scanner = DefaultEntityScanner.getInstance();
         this.reader = new DefaultInMemoryEntityReader(mapper);
         this.persister = new DefaultInMemoryEntityPersister(validator, mapper);
@@ -50,7 +60,12 @@ public class DefaultInMemoryEntityManager implements InMemoryEntityManager {
     @Override
     public <T> int update(T entity, Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
-        return persister.update(storage, metadata, entity);
+        int result = persister.update(storage, metadata, entity);
+
+        Object id = metadata.getPrimaryKey().getValue(entity);
+        cachePut(id, entity, clazz);
+
+        return result;
     }
 
     @Override
@@ -67,8 +82,25 @@ public class DefaultInMemoryEntityManager implements InMemoryEntityManager {
 
     @Override
     public <T> T findById(Object id, Class<T> clazz) {
+        T cached = cacheGet(id, clazz);
+        if (cached != null) {
+            return cached;
+        }
+
         TableMetadata<T> metadata = scanner.scan(clazz);
-        return reader.findById(storage, metadata, id);
+        T entity = reader.findById(storage, metadata, id);
+
+        if (entity != null) {
+            cachePut(id, entity, clazz);
+        }
+
+        return entity;
+    }
+
+    @Override
+    public <T> AbstractQuery<T> query(Class<T> clazz) {
+        TableMetadata<T> metadata = scanner.scan(clazz);
+        return new DataStoreQuery<>(this, mapper, metadata, clazz);
     }
 
     @Override
@@ -80,19 +112,45 @@ public class DefaultInMemoryEntityManager implements InMemoryEntityManager {
     @Override
     public <T> int deleteById(Object id, Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
-        return persister.deleteById(storage, metadata, id);
+        int result = persister.deleteById(storage, metadata, id);
+
+        cacheEvict(id, clazz);
+
+        return result;
+    }
+
+    @Override
+    public <T> int deleteByIds(Collection<Object> ids, Class<T> clazz) {
+        TableMetadata<T> metadata = scanner.scan(clazz);
+        int result = persister.deleteByIds(storage, metadata, ids);
+
+        for (Object id : ids) {
+            cacheEvict(id, clazz);
+        }
+
+        return result;
     }
 
     @Override
     public <T> int delete(T entity, Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
-        return persister.delete(storage, metadata, entity);
+        Object id = metadata.getPrimaryKey().getValue(entity);
+
+        int result = persister.delete(storage, metadata, entity);
+
+        cacheEvict(id, clazz);
+
+        return result;
     }
 
     @Override
     public <T> int deleteAll(Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
-        return persister.delete(storage, metadata);
+        int result = persister.delete(storage, metadata);
+
+        cacheClear(clazz);
+
+        return result;
     }
 
     @Override
@@ -109,6 +167,26 @@ public class DefaultInMemoryEntityManager implements InMemoryEntityManager {
     }
 
     @Override
+    public <T> boolean register(Collection<T> entities, Class<T> clazz) {
+        TableMetadata<T> metadata = scanner.scan(clazz);
+        String tableName = metadata.getTableName();
+
+        if (storage.hasTable(tableName)) {
+            throw new IllegalStateException("Table already registered for " + clazz.getSimpleName());
+        }
+
+        storage.registerTable(tableName);
+        persister.insert(storage, metadata, entities);
+
+        for (T entity : entities) {
+            Object id = metadata.getPrimaryKey().getValue(entity);
+            cachePut(id, entity, clazz);
+        }
+
+        return true;
+    }
+
+    @Override
     public <T> boolean unregister(Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
         String tableName = metadata.getTableName();
@@ -118,23 +196,9 @@ public class DefaultInMemoryEntityManager implements InMemoryEntityManager {
         }
 
         storage.unregisterTable(tableName);
+        cacheClear(clazz);
+
         return true;
-    }
-
-    public void setReader(InMemoryEntityReader reader) {
-        this.reader = reader;
-    }
-
-    public void setPersister(InMemoryEntityPersister persister) {
-        this.persister = persister;
-    }
-
-    public void setScanner(EntityScanner scanner) {
-        this.scanner = scanner;
-    }
-
-    public void setStorage(Storage storage) {
-        this.storage = storage;
     }
 
     public Storage getStorage() {

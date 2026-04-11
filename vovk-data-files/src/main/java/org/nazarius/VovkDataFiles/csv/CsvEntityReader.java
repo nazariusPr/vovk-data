@@ -27,13 +27,9 @@ import org.nazarius.VovkDataCore.utils.Pageable;
 import org.nazarius.VovkDataFiles.api.FileEntityReader;
 
 public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
-    private EntityMapper mapper;
+    private final EntityMapper mapper;
 
     public CsvEntityReader(EntityMapper mapper) {
-        this.mapper = mapper;
-    }
-
-    public void setMapper(EntityMapper mapper) {
         this.mapper = mapper;
     }
 

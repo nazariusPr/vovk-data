@@ -49,7 +49,26 @@ public class JdbcEntityPersister implements SqlEntityPersister {
         final String PRIMARY_KEY = primaryKey.getColumnName();
 
         Delete sql = Delete.delete().from(TABLE).where(column(PRIMARY_KEY).eq(id));
-        return executePersistAction(connection, metadata.getTableName(), sql);
+        return executePersistAction(connection, TABLE, sql);
+    }
+
+    @Override
+    public <T> int deleteByIds(Connection connection, TableMetadata<T> metadata, Collection<Object> ids) {
+        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+
+        if (ids == null || ids.isEmpty()) {
+            throw new IllegalArgumentException(String.format(
+                    "ID collection must not be null or empty for entity %s",
+                    metadata.getClazz().getSimpleName()));
+        }
+
+        final String TABLE = metadata.getTableName();
+        final String PRIMARY_KEY = primaryKey.getColumnName();
+
+        Where where = column(PRIMARY_KEY).in(ids);
+        Delete sql = Delete.delete().from(TABLE).where(where);
+
+        return executePersistAction(connection, TABLE, sql);
     }
 
     @Override

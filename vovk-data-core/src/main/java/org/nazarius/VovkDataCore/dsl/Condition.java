@@ -1,3 +1,3 @@
 package org.nazarius.VovkDataCore.dsl;
 
-public class Query {}
+public interface Condition {}

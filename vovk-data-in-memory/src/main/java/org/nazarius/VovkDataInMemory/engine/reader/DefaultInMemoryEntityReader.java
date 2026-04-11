@@ -18,7 +18,7 @@ import org.nazarius.VovkDataInMemory.api.Storage;
 import org.nazarius.VovkDataInMemory.api.Table;
 
 public class DefaultInMemoryEntityReader implements InMemoryEntityReader {
-    private EntityMapper mapper;
+    private final EntityMapper mapper;
 
     public DefaultInMemoryEntityReader(EntityMapper mapper) {
         this.mapper = mapper;
@@ -98,9 +98,5 @@ public class DefaultInMemoryEntityReader implements InMemoryEntityReader {
     public <T> DataStore fetchStore(Storage storage, TableMetadata<T> metadata) {
         Table table = requireTable(storage, metadata);
         return table.fetchStore();
-    }
-
-    public void setMapper(EntityMapper mapper) {
-        this.mapper = mapper;
     }
 }

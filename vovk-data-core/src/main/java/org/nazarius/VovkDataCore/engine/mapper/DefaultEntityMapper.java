@@ -35,7 +35,9 @@ public class DefaultEntityMapper implements EntityMapper {
     @Override
     public <T> Row mapToRow(T entity, TableMetadata<T> metadata) {
         try {
-            Row row = new DataRow();
+            ColumnMetadata primaryKey = metadata.getPrimaryKey();
+            Object id = primaryKey.getValue(entity);
+            Row row = new DataRow(id);
 
             for (ColumnMetadata column : metadata.getColumns().values()) {
                 String columnName = column.getColumnName();

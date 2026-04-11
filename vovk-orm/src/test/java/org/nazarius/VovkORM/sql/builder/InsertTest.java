@@ -1,6 +1,10 @@
 package org.nazarius.VovkORM.sql.builder;
 
-import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.LinkedHashMap;
 import org.junit.jupiter.api.Test;
@@ -15,7 +19,7 @@ class InsertTest {
         for (int i = 0; i < keyValuePairs.length; i += 2) {
             map.put(keyValuePairs[i], keyValuePairs[i + 1]);
         }
-        return new DataRow(map);
+        return new DataRow(1, map);
     }
 
     @Test
