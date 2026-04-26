@@ -188,6 +188,7 @@ public class JdbcEntityPersister implements SqlEntityPersister {
         }
 
         for (T entity : entities) {
+            Object id = null;
             LinkedHashMap<String, Object> values = new LinkedHashMap<>();
             for (ColumnMetadata columnMetadata : metadata.getColumns().values()) {
                 if (columnMetadata.isPrimaryKey() && pkGeneration == GenerationType.AUTO) {
@@ -198,13 +199,17 @@ public class JdbcEntityPersister implements SqlEntityPersister {
                 String columnName = columnMetadata.getColumnName();
                 Object value = columnMetadata.getValue(entity);
 
-                if (columnMetadata.isPrimaryKey() && pkGeneration == GenerationType.UUID && !isValidUUID(value)) {
-                    value = UUID.randomUUID().toString();
+                if (columnMetadata.isPrimaryKey()) {
+                    if (pkGeneration == GenerationType.UUID && !isValidUUID(value)) {
+                        value = UUID.randomUUID().toString();
+                    }
+
+                    id = value;
                 }
 
                 values.put(columnName, value);
             }
-            Row row = new DataRow(values);
+            Row row = new DataRow(id, values);
             insert.values(row);
         }
 

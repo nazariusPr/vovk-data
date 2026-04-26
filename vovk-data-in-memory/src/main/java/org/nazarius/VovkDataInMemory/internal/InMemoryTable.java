@@ -90,6 +90,11 @@ public class InMemoryTable implements Table {
     }
 
     @Override
+    public Collection<Object> findAllIds() {
+        return new ArrayList<>(storage.keySet());
+    }
+
+    @Override
     public Collection<Row> findWhere(Predicate<Row> predicate) {
         List<Row> result = new ArrayList<>();
         for (Row row : storage.values()) {

@@ -3,6 +3,7 @@ package org.nazarius.VovkDataCore.engine.mapper;
 import static org.nazarius.VovkDataCore.utils.GeneralUtils.convertValue;
 
 import java.lang.reflect.Field;
+import java.util.LinkedHashMap;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
@@ -37,7 +38,7 @@ public class DefaultEntityMapper implements EntityMapper {
         try {
             ColumnMetadata primaryKey = metadata.getPrimaryKey();
             Object id = primaryKey.getValue(entity);
-            Row row = new DataRow(id);
+            Row row = new DataRow(id, new LinkedHashMap<>());
 
             for (ColumnMetadata column : metadata.getColumns().values()) {
                 String columnName = column.getColumnName();

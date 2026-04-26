@@ -14,7 +14,6 @@ import org.nazarius.VovkDataCore.api.EntityScanner;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.dsl.AbstractQuery;
-import org.nazarius.VovkDataCore.dsl.DataStoreQuery;
 import org.nazarius.VovkDataCore.engine.cache.L1CacheManager;
 import org.nazarius.VovkDataCore.engine.mapper.DefaultEntityMapper;
 import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
@@ -25,6 +24,7 @@ import org.nazarius.VovkDataCore.utils.Pageable;
 import org.nazarius.VovkORM.api.SqlEntityManager;
 import org.nazarius.VovkORM.api.SqlEntityPersister;
 import org.nazarius.VovkORM.api.SqlEntityReader;
+import org.nazarius.VovkORM.dsl.JdbcQuery;
 import org.nazarius.VovkORM.engine.persister.JdbcEntityPersister;
 import org.nazarius.VovkORM.engine.reader.JdbcEntityReader;
 import org.nazarius.VovkORM.sql.builder.Delete;
@@ -98,11 +98,10 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
         });
     }
 
-    // TO DO : implement Query, specific to DB
     @Override
     public <T> AbstractQuery<T> query(Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
-        return new DataStoreQuery<>(this, mapper, metadata, clazz);
+        return new JdbcQuery<>(this, metadata, clazz);
     }
 
     @Override

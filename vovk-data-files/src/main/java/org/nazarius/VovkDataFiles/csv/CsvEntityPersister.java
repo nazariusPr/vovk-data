@@ -1,5 +1,6 @@
 package org.nazarius.VovkDataFiles.csv;
 
+import static org.nazarius.VovkDataCore.utils.GeneralUtils.convertValue;
 import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKey;
 import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKeyValue;
 
@@ -11,6 +12,8 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import org.apache.commons.csv.CSVFormat;
@@ -18,8 +21,10 @@ import org.apache.commons.csv.CSVPrinter;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
+import org.nazarius.VovkDataCore.enums.GenerationType;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
+import org.nazarius.VovkDataCore.utils.MetadataUtils;
 import org.nazarius.VovkDataFiles.api.FileDescriptor;
 import org.nazarius.VovkDataFiles.api.FileEntityPersister;
 
@@ -112,8 +117,26 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
             return 0;
         }
 
+        long currentId = (Long) getCurrentId(descriptor, metadata);
         for (T entity : entities) {
             validator.validateOrThrow(entity, metadata);
+
+            Object id;
+            ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+            switch (primaryKey.getGenerationType()) {
+                case MANUAL -> id = MetadataUtils.requirePrimaryKeyValue(metadata, entity);
+                case AUTO -> {
+                    currentId++;
+                    id = convertValue(currentId, primaryKey.getField().getType());
+                }
+                case UUID -> id = UUID.randomUUID().toString();
+                default -> throw new IllegalStateException(
+                        "Unsupported GenerationType: " + primaryKey.getGenerationType());
+            }
+
+            if (primaryKey.getGenerationType() != GenerationType.MANUAL) {
+                MetadataUtils.setPrimaryKeyValue(metadata, entity, id);
+            }
         }
 
         return rewriteWithAppend(descriptor, metadata, entities);
@@ -211,5 +234,15 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
             values.add(val);
         }
         return values;
+    }
+
+    private <T> Object getCurrentId(CsvFileDescriptor descriptor, TableMetadata<T> metadata) {
+        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+        return reader.findAll(descriptor, metadata).stream()
+                .filter(Objects::nonNull)
+                .map(primaryKey::getValue)
+                .mapToLong(value -> ((Number) value).longValue())
+                .max()
+                .orElse(0L);
     }
 }

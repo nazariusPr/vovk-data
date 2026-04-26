@@ -67,7 +67,7 @@ public class JdbcEntityReader implements SqlEntityReader {
                     return null;
                 }
 
-                Row row = toRow(rs);
+                Row row = toRow(rs, metadata);
                 T entity = mapper.mapToEntity(row, metadata);
 
                 if (rs.next()) {
@@ -134,7 +134,7 @@ public class JdbcEntityReader implements SqlEntityReader {
         return withStatement(connection, select, dialect, stmt -> {
             try (ResultSet rs = stmt.executeQuery()) {
                 if (rs.next()) {
-                    return toRow(rs);
+                    return toRow(rs, null);
                 }
                 return null;
             } catch (SQLException e) {
@@ -158,7 +158,7 @@ public class JdbcEntityReader implements SqlEntityReader {
             try (ResultSet rs = stmt.executeQuery()) {
                 List<Row> rows = new ArrayList<>();
                 while (rs.next()) {
-                    rows.add(toRow(rs));
+                    rows.add(toRow(rs, null));
                 }
                 return new ListDataStore(rows);
             } catch (SQLException e) {
@@ -167,19 +167,29 @@ public class JdbcEntityReader implements SqlEntityReader {
         });
     }
 
-    private Row toRow(ResultSet rs) {
+    private <T> Row toRow(ResultSet rs, TableMetadata<T> metadata) {
         try {
             ResultSetMetaData meta = rs.getMetaData();
             int columnCount = meta.getColumnCount();
+            Object id = null;
             LinkedHashMap<String, Object> values = new LinkedHashMap<>();
+
+            String pkName = null;
+            if (metadata != null && metadata.getPrimaryKey() != null) {
+                pkName = metadata.getPrimaryKey().getColumnName();
+            }
 
             for (int i = 1; i <= columnCount; i++) {
                 String columnName = meta.getColumnLabel(i);
                 Object value = rs.getObject(i);
                 values.put(columnName, value);
+
+                if (columnName.equalsIgnoreCase(pkName)) {
+                    id = value;
+                }
             }
 
-            return new DataRow(values);
+            return new DataRow(id, values);
 
         } catch (SQLException e) {
             throw new RuntimeException("Failed to read row from ResultSet", e);
@@ -235,7 +245,7 @@ public class JdbcEntityReader implements SqlEntityReader {
             try (ResultSet rs = stmt.executeQuery()) {
                 List<T> results = new ArrayList<>();
                 while (rs.next()) {
-                    Row row = toRow(rs);
+                    Row row = toRow(rs, metadata);
                     T entity = mapper.mapToEntity(row, metadata);
                     results.add(entity);
                 }

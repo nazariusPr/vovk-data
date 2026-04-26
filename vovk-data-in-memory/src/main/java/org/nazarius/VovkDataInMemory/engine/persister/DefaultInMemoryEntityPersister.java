@@ -1,13 +1,19 @@
 package org.nazarius.VovkDataInMemory.engine.persister;
 
+import static org.nazarius.VovkDataCore.utils.GeneralUtils.convertValue;
 import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKeyValue;
+import static org.nazarius.VovkDataCore.utils.MetadataUtils.setPrimaryKeyValue;
 import static org.nazarius.VovkDataInMemory.utils.InMemoryUtils.requireTable;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Objects;
+import java.util.UUID;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
+import org.nazarius.VovkDataCore.enums.GenerationType;
+import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataInMemory.api.InMemoryEntityPersister;
 import org.nazarius.VovkDataInMemory.api.Storage;
@@ -82,16 +88,40 @@ public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
         Table table = requireTable(storage, metadata);
 
         int count = 0;
+        long currentId = (Long) getCurrentId(table);
 
         for (T entity : entities) {
             validator.validateOrThrow(entity, metadata);
 
-            Object id = requirePrimaryKeyValue(metadata, entity);
-            Row row = mapper.mapToRow(entity, metadata);
+            Object id;
+            ColumnMetadata primaryKey = metadata.getPrimaryKey();
+            switch (primaryKey.getGenerationType()) {
+                case MANUAL -> id = requirePrimaryKeyValue(metadata, entity);
+                case AUTO -> {
+                    currentId++;
+                    id = convertValue(currentId, primaryKey.getField().getType());
+                }
+                case UUID -> id = UUID.randomUUID().toString();
+                default -> throw new IllegalStateException(
+                        "Unsupported GenerationType: " + primaryKey.getGenerationType());
+            }
 
+            if (primaryKey.getGenerationType() != GenerationType.MANUAL) {
+                setPrimaryKeyValue(metadata, entity, id);
+            }
+
+            Row row = mapper.mapToRow(entity, metadata);
             count += table.insert(id, row);
         }
 
         return count;
+    }
+
+    private Object getCurrentId(Table table) {
+        return table.findAllIds().stream()
+                .filter(Objects::nonNull)
+                .mapToLong(value -> ((Number) value).longValue())
+                .max()
+                .orElse(0L);
     }
 }

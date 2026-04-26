@@ -27,6 +27,8 @@ public interface Table {
 
     Collection<Row> findAll();
 
+    Collection<Object> findAllIds();
+
     Collection<Row> findWhere(Predicate<Row> predicate);
 
     DataStore fetchStore();

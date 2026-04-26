@@ -137,6 +137,7 @@ public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
     }
 
     private <T> Row toRow(CSVRecord record, TableMetadata<T> tableMetadata, boolean hasHeader) {
+        Object id = null;
         List<ColumnMetadata> columnsMetadata =
                 new ArrayList<>(tableMetadata.getColumns().values());
         LinkedHashMap<String, Object> values = new LinkedHashMap<>();
@@ -146,8 +147,11 @@ public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
                 String columnName = column.getColumnName();
 
                 Object value = record.isMapped(columnName) ? record.get(columnName) : null;
-
                 values.put(columnName, value);
+
+                if (column.isPrimaryKey()) {
+                    id = value;
+                }
             }
         } else {
             if (record.size() < columnsMetadata.size()) {
@@ -159,10 +163,14 @@ public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
                 String columnName = columnsMetadata.get(i).getColumnName();
                 Object value = record.get(i);
                 values.put(columnName, value);
+
+                if (columnsMetadata.get(i).isPrimaryKey()) {
+                    id = value;
+                }
             }
         }
 
-        return new DataRow(values);
+        return new DataRow(id, values);
     }
 
     private CSVFormat getCSVFormat(List<String> entityColumns, boolean hasHeader, char delimiter) {

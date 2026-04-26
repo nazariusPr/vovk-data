@@ -33,25 +33,25 @@ public class ConditionEvaluator {
 
     private static Predicate<Row> buildSimplePredicate(SimpleCondition simpleCondition) {
         return row -> {
-            Object fieldValue = row.get(simpleCondition.getField());
+            Object field = row.get(simpleCondition.getField());
             Object value = simpleCondition.getValue();
 
             return switch (simpleCondition.getOperator()) {
-                case EQ -> equals(fieldValue, value);
-                case NE -> !equals(fieldValue, value);
+                case EQ -> equals(field, value);
+                case NE -> !equals(field, value);
 
-                case GT -> compare(fieldValue, value) > 0;
-                case GTE -> compare(fieldValue, value) >= 0;
-                case LT -> compare(fieldValue, value) < 0;
-                case LTE -> compare(fieldValue, value) <= 0;
+                case GT -> compare(field, value) > 0;
+                case GTE -> compare(field, value) >= 0;
+                case LT -> compare(field, value) < 0;
+                case LTE -> compare(field, value) <= 0;
 
-                case LIKE -> fieldValue != null
-                        && fieldValue.toString().matches(value.toString().replace("%", ".*"));
+                case LIKE -> field != null
+                        && field.toString().matches(value.toString().replace("%", ".*"));
 
-                case IN -> value instanceof Collection<?> col && col.contains(fieldValue);
+                case IN -> value instanceof Collection<?> col && col.contains(field);
 
-                case IS_NULL -> fieldValue == null;
-                case IS_NOT_NULL -> fieldValue != null;
+                case IS_NULL -> field == null;
+                case IS_NOT_NULL -> field != null;
             };
         };
     }

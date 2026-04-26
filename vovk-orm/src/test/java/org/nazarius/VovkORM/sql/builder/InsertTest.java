@@ -69,7 +69,7 @@ class InsertTest {
     @Test
     void values_WithEmptyRow_ShouldThrowException() {
         Insert insert = Insert.into("users");
-        Row emptyRow = new DataRow(new LinkedHashMap<>());
+        Row emptyRow = new DataRow(1, new LinkedHashMap<>());
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> insert.values(emptyRow));
         assertEquals("Insert row must not be null or empty", ex.getMessage());
     }

@@ -36,6 +36,13 @@ public class TableMetadata<T> {
                 .orElse(null);
     }
 
+    public ColumnMetadata getColumnMetadata(String columnName) {
+        return columns.values().stream()
+                .filter(c -> c.getColumnName().equalsIgnoreCase(columnName))
+                .findFirst()
+                .orElse(null);
+    }
+
     @Override
     public String toString() {
         return "TableMetadata{"

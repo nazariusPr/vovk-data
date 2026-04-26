@@ -4,9 +4,29 @@ import java.util.Collection;
 
 public class Where {
     private final StringBuilder clause = new StringBuilder();
+    private String rawExpression;
     private String currentColumn;
 
     private Where() {}
+
+    public static Where raw(String expression) {
+        if (expression == null || expression.isBlank()) {
+            throw new IllegalArgumentException("WHERE expression must not be null or blank");
+        }
+        Where where = new Where();
+        where.rawExpression = expression.trim();
+        return where;
+    }
+
+    public static String formatValueLiteral(Object value) {
+        if (value == null) {
+            return "NULL";
+        } else if (value instanceof Number || value instanceof Boolean) {
+            return value.toString();
+        } else {
+            return "'" + value.toString().replace("'", "''") + "'";
+        }
+    }
 
     public static Where column(String column) {
         Where where = new Where();
@@ -87,6 +107,9 @@ public class Where {
     }
 
     public String build() {
+        if (rawExpression != null) {
+            return "WHERE " + rawExpression;
+        }
         return "WHERE " + clause;
     }
 
@@ -128,12 +151,6 @@ public class Where {
     }
 
     private String formatValue(Object value) {
-        if (value == null) {
-            return "NULL";
-        } else if (value instanceof Number || value instanceof Boolean) {
-            return value.toString();
-        } else {
-            return "'" + value.toString().replace("'", "''") + "'";
-        }
+        return formatValueLiteral(value);
     }
 }

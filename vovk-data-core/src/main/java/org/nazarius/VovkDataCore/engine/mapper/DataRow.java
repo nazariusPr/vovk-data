@@ -7,11 +7,6 @@ public class DataRow implements Row {
     private final Object id;
     private final LinkedHashMap<String, Object> values;
 
-    public DataRow(Object id) {
-        this.id = id;
-        this.values = new LinkedHashMap<>();
-    }
-
     public DataRow(Object id, LinkedHashMap<String, Object> values) {
         this.id = id;
         this.values = values;

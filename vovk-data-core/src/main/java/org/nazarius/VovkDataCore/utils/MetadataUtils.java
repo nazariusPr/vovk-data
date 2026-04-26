@@ -1,5 +1,6 @@
 package org.nazarius.VovkDataCore.utils;
 
+import java.lang.reflect.Field;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 
@@ -25,5 +26,26 @@ public class MetadataUtils {
                     metadata.getClazz().getSimpleName()));
         }
         return value;
+    }
+
+    public static <T> void setPrimaryKeyValue(TableMetadata<T> metadata, T entity, Object value) {
+        ColumnMetadata pk = requirePrimaryKey(metadata);
+
+        Field field = pk.getField();
+        if (field == null) {
+            throw new IllegalStateException(String.format(
+                    "Primary key field is not accessible for entity %s",
+                    metadata.getClazz().getSimpleName()));
+        }
+
+        try {
+            field.set(entity, value);
+        } catch (IllegalAccessException e) {
+            throw new RuntimeException(
+                    String.format(
+                            "Failed to set primary key value for entity %s",
+                            metadata.getClazz().getSimpleName()),
+                    e);
+        }
     }
 }

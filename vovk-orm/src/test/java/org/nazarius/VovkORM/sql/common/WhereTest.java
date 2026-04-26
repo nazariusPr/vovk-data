@@ -2,6 +2,7 @@ package org.nazarius.VovkORM.sql.common;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
 
@@ -79,5 +80,16 @@ class WhereTest {
     void testStringValueEscapingSingleQuote() {
         Where where = Where.column("name").eq("O'Connor");
         assertEquals("WHERE name = 'O''Connor'", where.build());
+    }
+
+    @Test
+    void testRaw() {
+        Where where = Where.raw("a = 1 AND b = 'x'");
+        assertEquals("WHERE a = 1 AND b = 'x'", where.build());
+    }
+
+    @Test
+    void testRawBlankThrows() {
+        assertThrows(IllegalArgumentException.class, () -> Where.raw("  "));
     }
 }

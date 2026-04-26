@@ -146,6 +146,7 @@ public class XmlEntityReader implements FileEntityReader<XmlFileDescriptor> {
     }
 
     private <T> Row toRow(JsonNode node, TableMetadata<T> metadata) {
+        Object id = null;
         LinkedHashMap<String, Object> values = new LinkedHashMap<>();
 
         for (ColumnMetadata column : metadata.getColumns().values()) {
@@ -155,9 +156,13 @@ public class XmlEntityReader implements FileEntityReader<XmlFileDescriptor> {
             Object value = (valueNode != null) ? valueNode.asText() : null;
 
             values.put(columnName, value);
+
+            if (column.isPrimaryKey()) {
+                id = value;
+            }
         }
 
-        return new DataRow(values);
+        return new DataRow(id, values);
     }
 
     private List<JsonNode> extractRowNodes(JsonNode root, String rowElementName) {
