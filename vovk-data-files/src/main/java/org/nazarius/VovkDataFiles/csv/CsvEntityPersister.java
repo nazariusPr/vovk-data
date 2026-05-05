@@ -25,7 +25,6 @@ import org.nazarius.VovkDataCore.enums.GenerationType;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.utils.MetadataUtils;
-import org.nazarius.VovkDataFiles.api.FileDescriptor;
 import org.nazarius.VovkDataFiles.api.FileEntityPersister;
 
 // TO DO :
@@ -217,14 +216,6 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
         } catch (IOException e) {
             throw new RuntimeException("Failed to rewrite CSV file atomically: " + descriptor.getPath(), e);
         }
-    }
-
-    private CsvFileDescriptor toCsvDescriptor(FileDescriptor descriptor) {
-        if (!(descriptor instanceof CsvFileDescriptor csvFd)) {
-            throw new IllegalArgumentException(
-                    "Expected CsvFileDescriptor, got " + descriptor.getClass().getSimpleName());
-        }
-        return csvFd;
     }
 
     private <T> List<Object> rowToCsvValues(Row row, TableMetadata<T> metadata) {
