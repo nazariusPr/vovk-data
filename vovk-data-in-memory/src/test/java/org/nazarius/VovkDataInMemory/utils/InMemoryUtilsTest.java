@@ -5,9 +5,9 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
 import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
-import org.nazarius.VovkDataInMemory.fixtures.SampleEntity;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataInMemory.api.Table;
+import org.nazarius.VovkDataInMemory.fixtures.SampleEntity;
 import org.nazarius.VovkDataInMemory.internal.InMemoryStorage;
 
 class InMemoryUtilsTest {

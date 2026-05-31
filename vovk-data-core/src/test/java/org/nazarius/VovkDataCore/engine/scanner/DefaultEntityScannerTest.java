@@ -29,7 +29,8 @@ class DefaultEntityScannerTest {
     @Test
     void scanStaticMatchesInstanceScan() {
         TableMetadata<TestUser> fromStatic = DefaultEntityScanner.scanStatic(TestUser.class);
-        TableMetadata<TestUser> fromInstance = DefaultEntityScanner.getInstance().scan(TestUser.class);
+        TableMetadata<TestUser> fromInstance =
+                DefaultEntityScanner.getInstance().scan(TestUser.class);
 
         assertEquals(fromStatic.getTableName(), fromInstance.getTableName());
         assertEquals(fromStatic.getColumns().keySet(), fromInstance.getColumns().keySet());

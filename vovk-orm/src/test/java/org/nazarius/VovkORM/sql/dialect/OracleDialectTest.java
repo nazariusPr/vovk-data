@@ -32,7 +32,6 @@ class OracleDialectTest {
         Insert insert = Insert.into("users").values(new DataRow(1, values));
 
         assertEquals(
-                "INSERT ALL INTO users (id, name) VALUES (1, 'Alice') SELECT 1 FROM DUAL",
-                dialect.getInsert(insert));
+                "INSERT ALL INTO users (id, name) VALUES (1, 'Alice') SELECT 1 FROM DUAL", dialect.getInsert(insert));
     }
 }

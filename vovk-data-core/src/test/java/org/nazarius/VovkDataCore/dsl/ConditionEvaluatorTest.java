@@ -57,8 +57,7 @@ class ConditionEvaluatorTest {
 
     @Test
     void likeOperator() {
-        Predicate<Row> predicate =
-                ConditionEvaluator.toPredicate(new SimpleCondition("name", Operator.LIKE, "%ohn%"));
+        Predicate<Row> predicate = ConditionEvaluator.toPredicate(new SimpleCondition("name", Operator.LIKE, "%ohn%"));
 
         assertTrue(predicate.test(row("name", "John")));
         assertFalse(predicate.test(row("name", "Jane")));
@@ -66,8 +65,8 @@ class ConditionEvaluatorTest {
 
     @Test
     void inOperator() {
-        Predicate<Row> predicate = ConditionEvaluator.toPredicate(
-                new SimpleCondition("country", Operator.IN, List.of("USA", "UK")));
+        Predicate<Row> predicate =
+                ConditionEvaluator.toPredicate(new SimpleCondition("country", Operator.IN, List.of("USA", "UK")));
 
         assertTrue(predicate.test(row("country", "USA")));
         assertFalse(predicate.test(row("country", "DE")));
@@ -87,8 +86,7 @@ class ConditionEvaluatorTest {
     @Test
     void compositeAnd() {
         Condition condition = CompositeCondition.and(
-                new SimpleCondition("age", Operator.GTE, 18),
-                new SimpleCondition("country", Operator.EQ, "USA"));
+                new SimpleCondition("age", Operator.GTE, 18), new SimpleCondition("country", Operator.EQ, "USA"));
 
         Predicate<Row> predicate = ConditionEvaluator.toPredicate(condition);
 
@@ -100,8 +98,7 @@ class ConditionEvaluatorTest {
     @Test
     void compositeOr() {
         Condition condition = CompositeCondition.or(
-                new SimpleCondition("vip", Operator.EQ, true),
-                new SimpleCondition("country", Operator.EQ, "USA"));
+                new SimpleCondition("vip", Operator.EQ, true), new SimpleCondition("country", Operator.EQ, "USA"));
 
         Predicate<Row> predicate = ConditionEvaluator.toPredicate(condition);
 
@@ -112,8 +109,7 @@ class ConditionEvaluatorTest {
 
     @Test
     void compareNullValuesThrows() {
-        Predicate<Row> predicate =
-                ConditionEvaluator.toPredicate(new SimpleCondition("age", Operator.GT, 18));
+        Predicate<Row> predicate = ConditionEvaluator.toPredicate(new SimpleCondition("age", Operator.GT, 18));
 
         assertThrows(IllegalArgumentException.class, () -> predicate.test(row("age", null)));
     }

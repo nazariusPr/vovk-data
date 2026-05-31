@@ -13,8 +13,7 @@ class CsvFileDescriptorTest {
 
     @Test
     void inMemoryCsvOptions() {
-        CsvFileDescriptor descriptor =
-                new CsvFileDescriptor("a,b".getBytes(StandardCharsets.UTF_8), true, ';');
+        CsvFileDescriptor descriptor = new CsvFileDescriptor("a,b".getBytes(StandardCharsets.UTF_8), true, ';');
 
         assertTrue(descriptor.hasHeader());
         assertEquals(';', descriptor.getDelimiter());
