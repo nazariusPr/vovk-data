@@ -17,15 +17,24 @@ jobs:
 
       - name: Update version in build.gradle.kts
         run: |
-          sed -i "s/version = \".*\"/version = \"${{ github.event.inputs.version }}\"/g" build.gradle.kts
-          cat build.gradle.kts | grep "version ="
+          sed -i "s/version = \"[^\"]*\"/version = \"${{ github.event.inputs.version }}\"/g" build.gradle.kts
+          cat build.gradle.kts | grep -A1 -B1 "version ="
+
+      - name: Verify version update
+        run: |
+          if grep -q "version = \"${{ github.event.inputs.version }}\"" build.gradle.kts; then
+            echo "✓ Version updated successfully"
+          else
+            echo "✗ Version update failed"
+            exit 1
+          fi
 
       - name: Commit version update
         run: |
           git config user.name "GitHub Actions"
           git config user.email "actions@github.com"
           git add build.gradle.kts
-          git commit -m "chore: bump version to ${{ github.event.inputs.version }}"
+          git commit -m "chore: bump version to ${{ github.event.inputs.version }}" || echo "No changes to commit"
           git push
 
       - name: Create Git Tag
@@ -44,6 +53,7 @@ jobs:
             Release version ${{ github.event.inputs.version }}
           draft: false
           prerelease: true
+
 
 
 
