@@ -10,6 +10,7 @@ import java.util.function.Predicate;
 import org.nazarius.VovkDataCore.api.DataStore;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.Row;
+import org.nazarius.VovkDataCore.dsl.RowPaging;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.utils.Page;
 import org.nazarius.VovkDataCore.utils.Pageable;
@@ -46,29 +47,8 @@ public class DefaultInMemoryEntityReader implements InMemoryEntityReader {
 
     @Override
     public <T> Page<T> readPage(Storage storage, TableMetadata<T> metadata, Pageable pageable) {
-        List<T> all = findAll(storage, metadata);
-
-        int page = pageable.getPage();
-        int size = pageable.getSize();
-
-        if (page < 0 || size <= 0) {
-            throw new IllegalArgumentException("Invalid pageable parameters");
-        }
-
-        long totalElems = all.size();
-        long totalPages = (long) Math.ceil((double) totalElems / size);
-
-        int offset = page * size;
-
-        List<T> content;
-        if (offset >= totalElems) {
-            content = List.of();
-        } else {
-            int end = Math.min(offset + size, (int) totalElems);
-            content = all.subList(offset, end);
-        }
-
-        return new Page<>(content, page, totalElems, totalPages);
+        List<Row> rows = fetchStore(storage, metadata).rows();
+        return RowPaging.page(rows, pageable, List.of(), metadata, mapper);
     }
 
     @Override

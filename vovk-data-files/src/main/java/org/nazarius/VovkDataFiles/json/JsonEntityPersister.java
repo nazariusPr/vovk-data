@@ -13,11 +13,14 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
@@ -27,6 +30,7 @@ import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.utils.MetadataUtils;
 import org.nazarius.VovkDataFiles.api.FileDescriptor;
 import org.nazarius.VovkDataFiles.api.FileEntityPersister;
+import org.nazarius.VovkDataFiles.api.FileLocks;
 
 public class JsonEntityPersister implements FileEntityPersister<JsonFileDescriptor> {
     private final EntityValidator validator;
@@ -116,19 +120,35 @@ public class JsonEntityPersister implements FileEntityPersister<JsonFileDescript
             return 0;
         }
 
-        long currentId = (Long) getCurrentId(descriptor, metadata);
+        return FileLocks.withLock(descriptor.getPath(), () -> insertLocked(descriptor, metadata, entities));
+    }
+
+    private <T> int insertLocked(JsonFileDescriptor descriptor, TableMetadata<T> metadata, Collection<T> entities) {
+        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+        // Only AUTO keys are numeric sequences; UUID and manual keys must not be read as numbers
+        long currentId =
+                primaryKey.getGenerationType() == GenerationType.AUTO ? getCurrentId(descriptor, metadata) : 0L;
+        // Manual keys come from the caller, so they can repeat
+        Set<Object> usedIds = primaryKey.getGenerationType() == GenerationType.MANUAL
+                ? getExistingIds(descriptor, metadata)
+                : Set.of();
         for (T entity : entities) {
             validator.validateOrThrow(entity, metadata);
 
             Object id;
-            ColumnMetadata primaryKey = requirePrimaryKey(metadata);
             switch (primaryKey.getGenerationType()) {
-                case MANUAL -> id = MetadataUtils.requirePrimaryKeyValue(metadata, entity);
+                case MANUAL -> {
+                    id = MetadataUtils.requirePrimaryKeyValue(metadata, entity);
+                    if (!usedIds.add(id)) {
+                        throw new IllegalStateException("Duplicate id: " + id);
+                    }
+                }
                 case AUTO -> {
                     currentId++;
                     id = convertValue(currentId, primaryKey.getField().getType());
                 }
-                case UUID -> id = UUID.randomUUID().toString();
+                case UUID -> id = convertValue(
+                        UUID.randomUUID().toString(), primaryKey.getField().getType());
                 default -> throw new IllegalStateException(
                         "Unsupported GenerationType: " + primaryKey.getGenerationType());
             }
@@ -157,6 +177,15 @@ public class JsonEntityPersister implements FileEntityPersister<JsonFileDescript
     }
 
     private <T> int rewriteJsonAtomically(
+            JsonFileDescriptor descriptor,
+            TableMetadata<T> metadata,
+            Function<T, T> transformer,
+            Collection<T> appendedEntities) {
+        return FileLocks.withLock(
+                descriptor.getPath(), () -> rewriteJson(descriptor, metadata, transformer, appendedEntities));
+    }
+
+    private <T> int rewriteJson(
             JsonFileDescriptor descriptor,
             TableMetadata<T> metadata,
             Function<T, T> transformer,
@@ -191,31 +220,36 @@ public class JsonEntityPersister implements FileEntityPersister<JsonFileDescript
             }
 
             Path tempFile = Files.createTempFile(path.getParent(), "temp-", ".json");
-            ArrayNode arrayNode = objectMapper.createArrayNode();
+            try {
+                ArrayNode arrayNode = objectMapper.createArrayNode();
 
-            for (Row row : newRows) {
-                ObjectNode rowNode = objectMapper.createObjectNode();
-                for (ColumnMetadata column : metadata.getColumns().values()) {
-                    Object val = row.get(column.getColumnName());
-                    if (val != null) {
-                        rowNode.put(column.getColumnName(), val.toString());
-                    } else {
-                        rowNode.putNull(column.getColumnName());
+                for (Row row : newRows) {
+                    ObjectNode rowNode = objectMapper.createObjectNode();
+                    for (ColumnMetadata column : metadata.getColumns().values()) {
+                        Object val = row.get(column.getColumnName());
+                        if (val != null) {
+                            rowNode.put(column.getColumnName(), val.toString());
+                        } else {
+                            rowNode.putNull(column.getColumnName());
+                        }
                     }
+                    arrayNode.add(rowNode);
                 }
-                arrayNode.add(rowNode);
-            }
 
-            String arrayProperty = descriptor.getArrayPropertyName();
-            if (arrayProperty != null) {
-                ObjectNode rootNode = objectMapper.createObjectNode();
-                rootNode.set(arrayProperty, arrayNode);
-                objectMapper.writeValue(tempFile.toFile(), rootNode);
-            } else {
-                objectMapper.writeValue(tempFile.toFile(), arrayNode);
-            }
+                String arrayProperty = descriptor.getArrayPropertyName();
+                if (arrayProperty != null) {
+                    ObjectNode rootNode = objectMapper.createObjectNode();
+                    rootNode.set(arrayProperty, arrayNode);
+                    objectMapper.writeValue(tempFile.toFile(), rootNode);
+                } else {
+                    objectMapper.writeValue(tempFile.toFile(), arrayNode);
+                }
 
-            Files.move(tempFile, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                Files.move(tempFile, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                // Already gone after a successful move
+                Files.deleteIfExists(tempFile);
+            }
 
             return affected;
 
@@ -232,11 +266,19 @@ public class JsonEntityPersister implements FileEntityPersister<JsonFileDescript
         return jsonFd;
     }
 
-    private <T> Object getCurrentId(JsonFileDescriptor descriptor, TableMetadata<T> metadata) {
+    private <T> Set<Object> getExistingIds(JsonFileDescriptor descriptor, TableMetadata<T> metadata) {
+        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+        return reader.findAll(descriptor, metadata).stream()
+                .map(primaryKey::getValue)
+                .collect(Collectors.toCollection(HashSet::new));
+    }
+
+    private <T> long getCurrentId(JsonFileDescriptor descriptor, TableMetadata<T> metadata) {
         ColumnMetadata primaryKey = requirePrimaryKey(metadata);
         return reader.findAll(descriptor, metadata).stream()
                 .filter(Objects::nonNull)
                 .map(primaryKey::getValue)
+                .filter(Objects::nonNull)
                 .mapToLong(value -> ((Number) value).longValue())
                 .max()
                 .orElse(0L);

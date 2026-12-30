@@ -1,12 +1,14 @@
 package org.nazarius.VovkDataFiles.xml;
 
 import static org.nazarius.VovkDataCore.utils.GeneralUtils.convertValue;
+import static org.nazarius.VovkDataCore.utils.GeneralUtils.defaultIfPrimitive;
 import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKey;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.dataformat.xml.XmlMapper;
 import java.io.IOException;
 import java.io.Reader;
+import java.io.StringWriter;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -17,6 +19,7 @@ import java.util.function.Predicate;
 import org.nazarius.VovkDataCore.api.DataStore;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.Row;
+import org.nazarius.VovkDataCore.dsl.RowPaging;
 import org.nazarius.VovkDataCore.engine.mapper.DataRow;
 import org.nazarius.VovkDataCore.engine.mapper.ListDataStore;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
@@ -25,7 +28,6 @@ import org.nazarius.VovkDataCore.utils.Page;
 import org.nazarius.VovkDataCore.utils.Pageable;
 import org.nazarius.VovkDataFiles.api.FileEntityReader;
 
-// TO DO : fix edge cases for serialization from xml to object
 public class XmlEntityReader implements FileEntityReader<XmlFileDescriptor> {
 
     private EntityMapper entityMapper;
@@ -78,23 +80,8 @@ public class XmlEntityReader implements FileEntityReader<XmlFileDescriptor> {
 
     @Override
     public <T> Page<T> readPage(XmlFileDescriptor descriptor, TableMetadata<T> metadata, Pageable pageable) {
-        List<T> allElems = findAll(descriptor, metadata);
-
-        int totalElems = allElems.size();
-        int pageSize = pageable.getSize();
-        int pageNumber = pageable.getPage();
-
-        int fromIndex = pageNumber * pageSize;
-        if (fromIndex >= totalElems) {
-            return new Page<>(List.of(), pageNumber, totalElems, (totalElems + pageSize - 1) / pageSize);
-        }
-
-        int toIndex = Math.min(fromIndex + pageSize, totalElems);
-        List<T> pageElems = allElems.subList(fromIndex, toIndex);
-
-        long totalPages = (long) Math.ceil((double) totalElems / pageSize);
-
-        return new Page<>(pageElems, pageNumber, totalElems, totalPages);
+        List<Row> rows = fetchStore(descriptor, metadata).rows();
+        return RowPaging.page(rows, pageable, List.of(), metadata, entityMapper);
     }
 
     @Override
@@ -153,7 +140,9 @@ public class XmlEntityReader implements FileEntityReader<XmlFileDescriptor> {
             String columnName = column.getColumnName();
 
             JsonNode valueNode = node.get(columnName);
-            Object value = (valueNode != null) ? valueNode.asText() : null;
+            String raw = textOf(valueNode, columnName);
+            Class<?> type = column.getField().getType();
+            Object value = defaultIfPrimitive(convertValue(raw, type), type);
 
             values.put(columnName, value);
 
@@ -163,6 +152,23 @@ public class XmlEntityReader implements FileEntityReader<XmlFileDescriptor> {
         }
 
         return new DataRow(id, values);
+    }
+
+    // Jackson turns attributes and child elements into objects and arrays, whose asText() is silently empty
+    private String textOf(JsonNode node, String columnName) {
+        if (node == null || node.isNull()) {
+            return null;
+        }
+
+        // An element with attributes keeps its own text under the empty name
+        JsonNode value = node.isObject() && node.has("") ? node.get("") : node;
+
+        if (value.isContainerNode()) {
+            throw new IllegalStateException(
+                    "XML element is repeated or has nested content, expected a single value: " + columnName);
+        }
+
+        return value.asText();
     }
 
     private List<JsonNode> extractRowNodes(JsonNode root, String rowElementName) {
@@ -189,9 +195,12 @@ public class XmlEntityReader implements FileEntityReader<XmlFileDescriptor> {
         String rowElement = descriptor.getRowElementName();
 
         try (Reader reader = descriptor.getReader()) {
+            StringWriter content = new StringWriter();
+            reader.transferTo(content);
+            String xml = content.toString();
 
-            JsonNode root = xmlMapper.readTree(reader);
-            List<JsonNode> nodes = extractRowNodes(root, rowElement);
+            // The parser rejects an empty document, but an empty file simply holds no rows
+            List<JsonNode> nodes = xml.isBlank() ? List.of() : extractRowNodes(xmlMapper.readTree(xml), rowElement);
 
             return processor.apply(nodes);
 

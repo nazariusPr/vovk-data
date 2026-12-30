@@ -1,11 +1,14 @@
 package org.nazarius.VovkORM.engine.manager;
 
+import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKey;
 import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKeyValue;
 
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
 import java.util.function.Function;
 import javax.sql.DataSource;
 import org.nazarius.VovkDataCore.api.DataStore;
@@ -21,6 +24,7 @@ import org.nazarius.VovkDataCore.engine.validator.DefaultEntityValidator;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.utils.Page;
 import org.nazarius.VovkDataCore.utils.Pageable;
+import org.nazarius.VovkORM.api.DataAccessException;
 import org.nazarius.VovkORM.api.SqlEntityManager;
 import org.nazarius.VovkORM.api.SqlEntityPersister;
 import org.nazarius.VovkORM.api.SqlEntityReader;
@@ -34,8 +38,6 @@ import org.nazarius.VovkORM.sql.common.Where;
 import org.nazarius.VovkORM.sql.dialect.Dialect;
 import org.nazarius.VovkORM.sql.dialect.DialectFactory;
 
-// TO DO : enhance exception handling
-// TO DO : enhance usage of L1 cache
 public class JdbcEntityManager extends L1CacheManager implements SqlEntityManager {
     private final DataSource dataSource;
     private final EntityScanner scanner;
@@ -56,13 +58,13 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
             this.persister = new JdbcEntityPersister(validator, dialect);
 
         } catch (SQLException e) {
-            throw new RuntimeException("Failed to initialize Entity Manager", e);
+            throw new DataAccessException("Failed to initialize Entity Manager", e);
         }
     }
 
     @Override
     public <T> int save(T entity, Class<T> clazz) {
-        return withConnection(conn -> {
+        return withTransaction(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
             return persister.insert(conn, metadata, entity);
         });
@@ -70,7 +72,7 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
 
     @Override
     public <T> int saveAll(Collection<T> entities, Class<T> clazz) {
-        return withConnection(conn -> {
+        return withTransaction(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
             return persister.insert(conn, metadata, entities);
         });
@@ -78,20 +80,22 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
 
     @Override
     public <T> T findById(Object id, Class<T> clazz) {
+        TableMetadata<T> metadata = scanner.scan(clazz);
+        Object key = cacheKey(id, metadata);
+
         // Check L1 cache first
-        T cached = cacheGet(id, clazz);
+        T cached = cacheGet(key, clazz);
         if (cached != null) {
             return cached;
         }
 
         // Load from db
         return withConnection(conn -> {
-            TableMetadata<T> metadata = scanner.scan(clazz);
             T entity = reader.findById(conn, metadata, id);
 
             // Store in L1 cache
             if (entity != null) {
-                cachePut(id, entity, clazz);
+                cachePut(key, entity, clazz);
             }
 
             return entity;
@@ -159,8 +163,12 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
 
             int result = persister.update(conn, metadata, entity);
 
-            Object id = requirePrimaryKeyValue(metadata, entity);
-            cachePut(id, entity, clazz);
+            Object key = cacheKey(requirePrimaryKeyValue(metadata, entity), metadata);
+            if (result > 0) {
+                cachePut(key, entity, clazz);
+            } else {
+                cacheEvict(key, clazz);
+            }
 
             return result;
         });
@@ -179,8 +187,11 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
     public <T> int update(T entity, Where where, Class<T> clazz) {
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
-            cacheClearAll();
-            return persister.update(conn, metadata, entity, where);
+            try {
+                return persister.update(conn, metadata, entity, where);
+            } finally {
+                cacheClearAll();
+            }
         });
     }
 
@@ -206,7 +217,7 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
             TableMetadata<T> metadata = scanner.scan(clazz);
             int result = persister.deleteById(conn, metadata, id);
 
-            cacheEvict(id, clazz);
+            cacheEvict(cacheKey(id, metadata), clazz);
 
             return result;
         });
@@ -219,7 +230,7 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
             int result = persister.deleteByIds(conn, metadata, ids);
 
             for (Object id : ids) {
-                cacheEvict(id, clazz);
+                cacheEvict(cacheKey(id, metadata), clazz);
             }
 
             return result;
@@ -233,7 +244,7 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
             Object id = requirePrimaryKeyValue(metadata, entity);
             int result = persister.delete(conn, metadata, entity);
 
-            cacheEvict(id, clazz);
+            cacheEvict(cacheKey(id, metadata), clazz);
 
             return result;
         });
@@ -273,32 +284,54 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
     public <T> int delete(Where where, Class<T> clazz) {
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
-            cacheClearAll();
-            return persister.delete(conn, metadata, where);
+            try {
+                return persister.delete(conn, metadata, where);
+            } finally {
+                cacheClearAll();
+            }
         });
+    }
+
+    // Equal ids can arrive as different types (1 and 1L, a UUID and its text), so entries are keyed by text
+    private Object cacheKey(Object id, TableMetadata<?> metadata) {
+        if (id == null) {
+            return null;
+        }
+
+        boolean isUuid = requirePrimaryKey(metadata).getField().getType() == UUID.class;
+        return isUuid ? id.toString().toLowerCase(Locale.ROOT) : id.toString();
     }
 
     private <T> T withConnection(Function<Connection, T> action) {
         try (Connection conn = dataSource.getConnection()) {
             return action.apply(conn);
         } catch (SQLException e) {
-            throw new RuntimeException("Failed to execute action with connection", e);
+            throw new DataAccessException("Failed to execute action with connection", e);
         }
     }
 
     private <T> T withTransaction(Function<Connection, T> action) {
         try (Connection conn = dataSource.getConnection()) {
+            boolean autoCommit = conn.getAutoCommit();
             conn.setAutoCommit(false);
             try {
                 T result = action.apply(conn);
                 conn.commit();
                 return result;
-            } catch (RuntimeException | SQLException e) {
-                conn.rollback();
+            } catch (RuntimeException | SQLException | Error e) {
+                // Errors too: restoring auto-commit below would otherwise commit the partial work
+                try {
+                    conn.rollback();
+                } catch (SQLException rollbackFailure) {
+                    e.addSuppressed(rollbackFailure);
+                }
                 throw e;
+            } finally {
+                // Pooled connections are reused, so hand them back as they came
+                conn.setAutoCommit(autoCommit);
             }
         } catch (SQLException e) {
-            throw new RuntimeException("Transaction failed", e);
+            throw new DataAccessException("Transaction failed", e);
         }
     }
 }

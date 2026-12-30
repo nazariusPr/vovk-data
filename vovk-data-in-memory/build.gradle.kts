@@ -1,6 +1,6 @@
 dependencies {
     // add dependencies here if needed
-    implementation(project(":vovk-data-core"))
+    api(project(":vovk-data-core"))
 }
 
 // Specific publishing settings for this artifact

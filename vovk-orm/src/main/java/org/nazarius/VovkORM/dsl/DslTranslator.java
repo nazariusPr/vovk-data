@@ -1,6 +1,8 @@
 package org.nazarius.VovkORM.dsl;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.StringJoiner;
 import java.util.stream.Collectors;
 import org.nazarius.VovkDataCore.dsl.CompositeCondition;
@@ -28,48 +30,54 @@ public final class DslTranslator {
         return col.getColumnName();
     }
 
+    /** The condition as SQL with inlined literals, for inspection. Execution goes through {@link #toWhere}. */
     public static String toWhereExpression(Condition condition, TableMetadata<?> metadata) {
-        if (condition == null) {
-            return null;
-        }
-        return render(condition, metadata);
+        Where where = toWhere(condition, metadata);
+        return where == null ? null : where.build().substring("WHERE ".length());
     }
 
     public static Where toWhere(Condition condition, TableMetadata<?> metadata) {
-        String expr = toWhereExpression(condition, metadata);
-        if (expr == null || expr.isBlank()) {
+        if (condition == null) {
             return null;
         }
-        return Where.raw(expr);
+        List<Object> parameters = new ArrayList<>();
+        String expression = render(condition, metadata, parameters);
+        return Where.raw(expression, parameters);
     }
 
-    private static String render(Condition condition, TableMetadata<?> metadata) {
+    private static String render(Condition condition, TableMetadata<?> metadata, List<Object> parameters) {
         if (condition instanceof SimpleCondition) {
-            return simple((SimpleCondition) condition, metadata);
+            return simple((SimpleCondition) condition, metadata, parameters);
         }
         if (condition instanceof CompositeCondition) {
-            return composite((CompositeCondition) condition, metadata);
+            return composite((CompositeCondition) condition, metadata, parameters);
         }
         throw new IllegalArgumentException("Unsupported condition: " + condition);
     }
 
-    private static String simple(SimpleCondition simpleCondition, TableMetadata<?> metadata) {
+    private static String simple(SimpleCondition simpleCondition, TableMetadata<?> metadata, List<Object> parameters) {
         String col = resolveColumn(simpleCondition.getField(), metadata);
+        Object value = simpleCondition.getValue();
         return switch (simpleCondition.getOperator()) {
-            case EQ -> col + " = " + Where.formatValueLiteral(simpleCondition.getValue());
-            case NE -> col + " <> " + Where.formatValueLiteral(simpleCondition.getValue());
-            case GT -> col + " > " + Where.formatValueLiteral(simpleCondition.getValue());
-            case GTE -> col + " >= " + Where.formatValueLiteral(simpleCondition.getValue());
-            case LT -> col + " < " + Where.formatValueLiteral(simpleCondition.getValue());
-            case LTE -> col + " <= " + Where.formatValueLiteral(simpleCondition.getValue());
-            case LIKE -> col + " LIKE " + Where.formatValueLiteral(simpleCondition.getValue());
-            case IN -> inClause(col, simpleCondition.getValue());
+            case EQ -> col + " = " + placeholder(value, parameters);
+            case NE -> col + " <> " + placeholder(value, parameters);
+            case GT -> col + " > " + placeholder(value, parameters);
+            case GTE -> col + " >= " + placeholder(value, parameters);
+            case LT -> col + " < " + placeholder(value, parameters);
+            case LTE -> col + " <= " + placeholder(value, parameters);
+            case LIKE -> col + " LIKE " + placeholder(value, parameters);
+            case IN -> inClause(col, value, parameters);
             case IS_NULL -> col + " IS NULL";
             case IS_NOT_NULL -> col + " IS NOT NULL";
         };
     }
 
-    private static String inClause(String column, Object value) {
+    private static String placeholder(Object value, List<Object> parameters) {
+        parameters.add(value);
+        return "?";
+    }
+
+    private static String inClause(String column, Object value, List<Object> parameters) {
         if (!(value instanceof Collection<?> collection)) {
             throw new IllegalArgumentException("IN requires a non-null collection value");
         }
@@ -78,12 +86,12 @@ public final class DslTranslator {
         }
         StringJoiner j = new StringJoiner(", ");
         for (Object object : collection) {
-            j.add(Where.formatValueLiteral(object));
+            j.add(placeholder(object, parameters));
         }
         return column + " IN (" + j + ")";
     }
 
-    private static String composite(CompositeCondition condition, TableMetadata<?> metadata) {
+    private static String composite(CompositeCondition condition, TableMetadata<?> metadata, List<Object> parameters) {
         var parts = condition.getConditions();
         if (parts == null || parts.isEmpty()) {
             return "1=1";
@@ -91,7 +99,7 @@ public final class DslTranslator {
         if (condition.getType() == Type.AND) {
             return parts.stream()
                     .map(p -> {
-                        String rawSql = render(p, metadata);
+                        String rawSql = render(p, metadata, parameters);
                         if (p instanceof CompositeCondition cc && cc.getType() == Type.OR) {
                             return "(" + rawSql + ")";
                         }
@@ -101,7 +109,7 @@ public final class DslTranslator {
         }
         return parts.stream()
                 .map(p -> {
-                    String rawSql = render(p, metadata);
+                    String rawSql = render(p, metadata, parameters);
                     if (p instanceof CompositeCondition cc && cc.getType() == Type.AND) {
                         return "(" + rawSql + ")";
                     }

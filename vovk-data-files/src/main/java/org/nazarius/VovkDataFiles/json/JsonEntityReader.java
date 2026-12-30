@@ -1,6 +1,7 @@
 package org.nazarius.VovkDataFiles.json;
 
 import static org.nazarius.VovkDataCore.utils.GeneralUtils.convertValue;
+import static org.nazarius.VovkDataCore.utils.GeneralUtils.defaultIfPrimitive;
 import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKey;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -17,6 +18,7 @@ import java.util.function.Predicate;
 import org.nazarius.VovkDataCore.api.DataStore;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.Row;
+import org.nazarius.VovkDataCore.dsl.RowPaging;
 import org.nazarius.VovkDataCore.engine.mapper.DataRow;
 import org.nazarius.VovkDataCore.engine.mapper.ListDataStore;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
@@ -77,23 +79,8 @@ public class JsonEntityReader implements FileEntityReader<JsonFileDescriptor> {
 
     @Override
     public <T> Page<T> readPage(JsonFileDescriptor descriptor, TableMetadata<T> metadata, Pageable pageable) {
-        List<T> allElems = findAll(descriptor, metadata);
-
-        int totalElems = allElems.size();
-        int pageSize = pageable.getSize();
-        int pageNumber = pageable.getPage();
-
-        int fromIndex = pageNumber * pageSize;
-        if (fromIndex >= totalElems) {
-            return new Page<>(List.of(), pageNumber, totalElems, (totalElems + pageSize - 1) / pageSize);
-        }
-
-        int toIndex = Math.min(fromIndex + pageSize, totalElems);
-        List<T> pageElems = allElems.subList(fromIndex, toIndex);
-
-        long totalPages = (long) Math.ceil((double) totalElems / pageSize);
-
-        return new Page<>(pageElems, pageNumber, totalElems, totalPages);
+        List<Row> rows = fetchStore(descriptor, metadata).rows();
+        return RowPaging.page(rows, pageable, List.of(), metadata, entityMapper);
     }
 
     @Override
@@ -152,7 +139,9 @@ public class JsonEntityReader implements FileEntityReader<JsonFileDescriptor> {
             String columnName = column.getColumnName();
 
             JsonNode valueNode = node.get(columnName);
-            Object value = (valueNode != null && !valueNode.isNull()) ? valueNode.asText() : null;
+            String raw = (valueNode != null && !valueNode.isNull()) ? valueNode.asText() : null;
+            Class<?> type = column.getField().getType();
+            Object value = defaultIfPrimitive(convertValue(raw, type), type);
 
             values.put(columnName, value);
 

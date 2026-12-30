@@ -1,20 +1,40 @@
 package org.nazarius.VovkORM.sql.common;
 
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
+import java.util.function.Function;
 
 public class Where {
-    private final StringBuilder clause = new StringBuilder();
-    private String rawExpression;
+    // SQL text (String) interleaved with the values (Value) used in it
+    private final List<Object> parts = new ArrayList<>();
     private String currentColumn;
+
+    private record Value(Object value) {}
 
     private Where() {}
 
+    /** The expression is inserted as is, so it must never contain untrusted input. */
     public static Where raw(String expression) {
-        if (expression == null || expression.isBlank()) {
-            throw new IllegalArgumentException("WHERE expression must not be null or blank");
-        }
         Where where = new Where();
-        where.rawExpression = expression.trim();
+        where.parts.add(requireExpression(expression));
+        return where;
+    }
+
+    /** Like {@link #raw(String)}, with each '?' in the expression bound to the next parameter. */
+    public static Where raw(String expression, List<?> parameters) {
+        String[] texts = requireExpression(expression).split("\\?", -1);
+        if (texts.length - 1 != parameters.size()) {
+            throw new IllegalArgumentException("Number of parameters does not match the placeholders: " + expression);
+        }
+
+        Where where = new Where();
+        for (int i = 0; i < texts.length; i++) {
+            where.parts.add(texts[i]);
+            if (i < parameters.size()) {
+                where.parts.add(new Value(parameters.get(i)));
+            }
+        }
         return where;
     }
 
@@ -95,22 +115,28 @@ public class Where {
     }
 
     public Where and(String column) {
-        clause.append(" AND");
+        parts.add(" AND");
         currentColumn = column;
         return this;
     }
 
     public Where or(String column) {
-        clause.append(" OR");
+        parts.add(" OR");
         currentColumn = column;
         return this;
     }
 
-    public String build() {
-        if (rawExpression != null) {
-            return "WHERE " + rawExpression;
+    /** Renders the clause, turning every value into text with the given function. */
+    public String render(Function<Object, String> values) {
+        StringBuilder sql = new StringBuilder("WHERE ");
+        for (Object part : parts) {
+            sql.append(part instanceof Value bound ? values.apply(bound.value()) : part);
         }
-        return "WHERE " + clause;
+        return sql.toString();
+    }
+
+    public String build() {
+        return render(Where::formatValueLiteral);
     }
 
     @Override
@@ -118,12 +144,20 @@ public class Where {
         return build();
     }
 
+    private static String requireExpression(String expression) {
+        if (expression == null || expression.isBlank()) {
+            throw new IllegalArgumentException("WHERE expression must not be null or blank");
+        }
+        return expression.trim();
+    }
+
     private void appendCondition(String operator, Object value) {
-        if (!clause.isEmpty()) {
-            clause.append(" ");
+        if (!parts.isEmpty()) {
+            parts.add(" ");
         }
 
-        clause.append(currentColumn).append(" ").append(operator).append(" ").append(formatValue(value));
+        parts.add(currentColumn + " " + operator + " ");
+        parts.add(new Value(value));
     }
 
     private void appendInCondition(String operator, Collection<?> values) {
@@ -131,26 +165,22 @@ public class Where {
             throw new IllegalArgumentException("Values for " + operator + " must not be null or empty");
         }
 
-        if (!clause.isEmpty()) {
-            clause.append(" ");
+        if (!parts.isEmpty()) {
+            parts.add(" ");
         }
 
-        clause.append(currentColumn).append(" ").append(operator).append(" (");
+        parts.add(currentColumn + " " + operator + " (");
 
         boolean first = true;
         for (Object value : values) {
             if (!first) {
-                clause.append(", ");
+                parts.add(", ");
             }
 
-            clause.append(formatValue(value));
+            parts.add(new Value(value));
             first = false;
         }
 
-        clause.append(")");
-    }
-
-    private String formatValue(Object value) {
-        return formatValueLiteral(value);
+        parts.add(")");
     }
 }

@@ -3,6 +3,7 @@ package org.nazarius.VovkORM.sql.dialect;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.SQLException;
+import org.nazarius.VovkORM.api.DataAccessException;
 
 public class DialectFactory {
     private DialectFactory() {}
@@ -23,7 +24,7 @@ public class DialectFactory {
             throw new UnsupportedOperationException("Unknown database dialect: " + url);
 
         } catch (SQLException e) {
-            throw new RuntimeException("Could not determine dialect from Connection", e);
+            throw new DataAccessException("Could not determine dialect from Connection", e);
         }
     }
 }

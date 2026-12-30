@@ -1,5 +1,6 @@
 package org.nazarius.VovkDataCore.utils;
 
+import java.lang.reflect.Array;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -21,6 +22,14 @@ public class GeneralUtils {
         } catch (IllegalArgumentException e) {
             return false;
         }
+    }
+
+    /** A primitive field cannot hold null, so a value missing from a file becomes the type's default */
+    public static Object defaultIfPrimitive(Object value, Class<?> type) {
+        if (value != null || !type.isPrimitive()) {
+            return value;
+        }
+        return Array.get(Array.newInstance(type, 1), 0);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})

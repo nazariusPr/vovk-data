@@ -1,23 +1,25 @@
 package org.nazarius.VovkDataCore.engine.validator;
 
+import java.math.BigDecimal;
 import java.net.MalformedURLException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.ZoneId;
+import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
 import java.time.temporal.Temporal;
-import java.util.UUID;
+import java.util.Date;
 import java.util.regex.Pattern;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.metadata.ValidationMetadata;
 
-// TO DO : improve this
 public class DefaultEntityValidator implements EntityValidator {
+    private static final Pattern UUID_FORMAT = Pattern.compile("\\p{XDigit}{8}(-\\p{XDigit}{4}){3}-\\p{XDigit}{12}");
+
     @Override
     public <T> ValidationResult validate(T entity, TableMetadata<T> metadata) {
         for (ColumnMetadata column : metadata.getColumns().values()) {
@@ -77,59 +79,80 @@ public class DefaultEntityValidator implements EntityValidator {
             }
         }
 
-        // Numeric validations
-        if (value instanceof Number numVal) {
-            double doubleVal = numVal.doubleValue();
-            if (v.getMin() != null && doubleVal < v.getMin()) {
-                return "must be at least " + v.getMin();
-            }
-            if (v.getMax() != null && doubleVal > v.getMax()) {
-                return "must be at most " + v.getMax();
-            }
-            if (v.isPositive() && doubleVal <= 0) {
-                return "must be positive";
-            }
-            if (v.isNegative() && doubleVal >= 0) {
-                return "must be negative";
+        if (value instanceof Number number) {
+            String error = validateNumber(number, v);
+            if (error != null) {
+                return error;
             }
         }
 
-        // Temporal validations (java.time types)
-        if (value instanceof Temporal temporalVal) {
-            Instant instantVal;
-
-            try {
-                switch (temporalVal) {
-                    case Instant i -> instantVal = i;
-                    case LocalDateTime ldt -> instantVal =
-                            ldt.atZone(ZoneId.systemDefault()).toInstant();
-                    case LocalDate ld -> instantVal =
-                            ld.atStartOfDay(ZoneId.systemDefault()).toInstant();
-                    case ZonedDateTime zdt -> instantVal = zdt.toInstant();
-                    default -> {
-                        return "unsupported temporal type: "
-                                + temporalVal.getClass().getSimpleName();
-                    }
-                }
-            } catch (Exception e) {
-                return "invalid temporal value";
-            }
-
-            Instant now = Instant.now();
-
-            if (v.isPast() && !instantVal.isBefore(now)) {
-                return "must be in the past";
-            }
-            if (v.isFuture() && !instantVal.isAfter(now)) {
-                return "must be in the future";
-            }
+        if (v.isPast() || v.isFuture()) {
+            return validateTime(value, v);
         }
 
         return null;
     }
 
+    private String validateNumber(Number number, ValidationMetadata v) {
+        if (v.getMin() == null && v.getMax() == null && !v.isPositive() && !v.isNegative()) {
+            return null;
+        }
+
+        BigDecimal exact;
+        try {
+            // Through the string form, since a double cannot hold every long or BigDecimal
+            exact = new BigDecimal(number.toString());
+        } catch (NumberFormatException e) {
+            return "must be a finite number";
+        }
+
+        if (v.getMin() != null && exact.compareTo(BigDecimal.valueOf(v.getMin())) < 0) {
+            return "must be at least " + v.getMin();
+        }
+        if (v.getMax() != null && exact.compareTo(BigDecimal.valueOf(v.getMax())) > 0) {
+            return "must be at most " + v.getMax();
+        }
+        if (v.isPositive() && exact.signum() <= 0) {
+            return "must be positive";
+        }
+        if (v.isNegative() && exact.signum() >= 0) {
+            return "must be negative";
+        }
+        return null;
+    }
+
+    private String validateTime(Object value, ValidationMetadata v) {
+        // Negative: before now, positive: after now
+        int comparedToNow;
+
+        switch (value) {
+            case Instant instant -> comparedToNow = instant.compareTo(Instant.now());
+            case LocalDateTime dateTime -> comparedToNow = dateTime.compareTo(LocalDateTime.now());
+                // A date has no time of day, so today is neither past nor future
+            case LocalDate date -> comparedToNow = date.compareTo(LocalDate.now());
+            case ZonedDateTime zoned -> comparedToNow = zoned.toInstant().compareTo(Instant.now());
+            case OffsetDateTime offset -> comparedToNow = offset.toInstant().compareTo(Instant.now());
+                // getTime() works for java.sql.Date as well, where toInstant() throws
+            case Date date -> comparedToNow = Long.compare(date.getTime(), System.currentTimeMillis());
+            case Temporal temporal -> {
+                return "unsupported temporal type: " + temporal.getClass().getSimpleName();
+            }
+            default -> {
+                return null;
+            }
+        }
+
+        if (v.isPast() && comparedToNow >= 0) {
+            return "must be in the past";
+        }
+        if (v.isFuture() && comparedToNow <= 0) {
+            return "must be in the future";
+        }
+        return null;
+    }
+
     private boolean isValidEmail(String s) {
-        return s.matches("^[\\w.%+-]+@[\\w.-]+\\.[A-Za-z]{2,6}$");
+        return s.matches("^[\\w.%+-]+@[\\w.-]+\\.[A-Za-z]{2,63}$");
     }
 
     private boolean isValidUrl(String s) {
@@ -152,12 +175,8 @@ public class DefaultEntityValidator implements EntityValidator {
         }
     }
 
+    // UUID.fromString also accepts shortened groups such as "1-1-1-1-1"
     private boolean isValidUuid(String s) {
-        try {
-            UUID.fromString(s);
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
+        return UUID_FORMAT.matcher(s).matches();
     }
 }

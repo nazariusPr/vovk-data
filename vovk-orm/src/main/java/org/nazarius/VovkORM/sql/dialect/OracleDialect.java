@@ -3,6 +3,7 @@ package org.nazarius.VovkORM.sql.dialect;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Function;
 import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkORM.sql.builder.Insert;
 
@@ -45,7 +46,7 @@ public class OracleDialect implements Dialect {
     }
 
     @Override
-    public String getInsert(Insert insert) {
+    public String getInsert(Insert insert, Function<Object, String> values) {
         List<Row> rows = insert.getRows();
 
         StringBuilder sql = new StringBuilder();
@@ -64,7 +65,7 @@ public class OracleDialect implements Dialect {
                     sql.append(", ");
                 }
                 firstVal = false;
-                sql.append(getLiteral(value));
+                sql.append(values.apply(value));
             }
 
             sql.append(") ");
