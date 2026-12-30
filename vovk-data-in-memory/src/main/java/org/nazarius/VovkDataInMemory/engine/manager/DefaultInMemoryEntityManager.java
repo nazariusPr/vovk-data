@@ -1,8 +1,10 @@
 package org.nazarius.VovkDataInMemory.engine.manager;
 
 import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 import org.nazarius.VovkDataCore.api.DataStore;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.EntityScanner;
@@ -11,9 +13,16 @@ import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.dsl.AbstractQuery;
 import org.nazarius.VovkDataCore.dsl.DataStoreQuery;
 import org.nazarius.VovkDataCore.engine.cache.L1CacheManager;
+import org.nazarius.VovkDataCore.engine.mapper.DataRow;
 import org.nazarius.VovkDataCore.engine.mapper.DefaultEntityMapper;
+import org.nazarius.VovkDataCore.engine.relation.CascadeExecutor;
+import org.nazarius.VovkDataCore.engine.relation.RelationOperations;
+import org.nazarius.VovkDataCore.engine.relation.RelationalEntityMapper;
+import org.nazarius.VovkDataCore.engine.relation.StoreRelationOperations;
 import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
 import org.nazarius.VovkDataCore.engine.validator.DefaultEntityValidator;
+import org.nazarius.VovkDataCore.enums.CascadeType;
+import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.utils.Page;
 import org.nazarius.VovkDataCore.utils.Pageable;
@@ -31,33 +40,33 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
     private final EntityScanner scanner;
     private final EntityMapper mapper;
     private final Storage storage;
+    private final RelationOperations relations;
 
     public DefaultInMemoryEntityManager(Storage storage) {
         EntityValidator validator = new DefaultEntityValidator();
 
-        this.mapper = new DefaultEntityMapper();
+        this.mapper = new RelationalEntityMapper(new DefaultEntityMapper(), this::findRelated);
         this.scanner = DefaultEntityScanner.getInstance();
         this.reader = new DefaultInMemoryEntityReader(mapper);
         this.persister = new DefaultInMemoryEntityPersister(validator, mapper);
         this.storage = storage;
+        this.relations = new StoreRelationOperations<>(reader, persister, clazz -> storage);
     }
 
     @Override
     public <T> int save(T entity, Class<T> clazz) {
-        TableMetadata<T> metadata = scanner.scan(clazz);
-        return persister.insert(storage, metadata, entity);
+        return cascading(cascade -> cascade.save(scanner.scan(clazz), List.of(entity)));
     }
 
     @Override
     public <T> int saveAll(Collection<T> entities, Class<T> clazz) {
-        TableMetadata<T> metadata = scanner.scan(clazz);
-        return persister.insert(storage, metadata, entities);
+        return cascading(cascade -> cascade.save(scanner.scan(clazz), entities));
     }
 
     @Override
     public <T> int update(T entity, Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
-        int result = persister.update(storage, metadata, entity);
+        int result = cascading(cascade -> cascade.update(metadata, entity));
 
         Object id = metadata.getPrimaryKey().getValue(entity);
         if (result > 0) {
@@ -113,6 +122,10 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
     @Override
     public <T> int deleteById(Object id, Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
+        if (id != null && metadata.cascades(CascadeType.REMOVE)) {
+            return cascading(cascade -> cascade.delete(metadata, List.of(id)));
+        }
+
         int result = persister.deleteById(storage, metadata, id);
 
         cacheEvict(id, clazz);
@@ -123,6 +136,10 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
     @Override
     public <T> int deleteByIds(Collection<Object> ids, Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
+        if (metadata.cascades(CascadeType.REMOVE)) {
+            return cascading(cascade -> cascade.delete(metadata, ids));
+        }
+
         int result = persister.deleteByIds(storage, metadata, ids);
 
         for (Object id : ids) {
@@ -137,6 +154,10 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
         TableMetadata<T> metadata = scanner.scan(clazz);
         Object id = metadata.getPrimaryKey().getValue(entity);
 
+        if (id != null && metadata.cascades(CascadeType.REMOVE)) {
+            return cascading(cascade -> cascade.delete(metadata, List.of(id)));
+        }
+
         int result = persister.delete(storage, metadata, entity);
 
         cacheEvict(id, clazz);
@@ -147,6 +168,13 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
     @Override
     public <T> int deleteAll(Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
+        if (metadata.cascades(CascadeType.REMOVE)) {
+            List<Object> ids = reader.fetchStore(storage, metadata).rows().stream()
+                    .map(Row::getId)
+                    .toList();
+            return cascading(cascade -> cascade.delete(metadata, ids));
+        }
+
         int result = persister.delete(storage, metadata);
 
         cacheClear(clazz);
@@ -177,7 +205,7 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
         }
 
         storage.registerTable(tableName);
-        persister.insert(storage, metadata, entities);
+        cascading(cascade -> cascade.save(metadata, entities));
 
         for (T entity : entities) {
             Object id = metadata.getPrimaryKey().getValue(entity);
@@ -215,11 +243,18 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
     @Override
     public <T> Row fetchRow(Predicate<T> predicate, Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
-        // Mapped back from the entity, so that changing the result does not change the stored row
-        return reader.find(storage, metadata, predicate).stream()
-                .findFirst()
-                .map(entity -> mapper.mapToRow(entity, metadata))
-                .orElse(null);
+        Row row = reader.fetchRow(storage, metadata, predicate);
+        // Copied, so that changing the result does not change the stored row
+        return row == null ? null : new DataRow(row.getId(), new LinkedHashMap<>(row.values()));
+    }
+
+    private int cascading(ToIntFunction<CascadeExecutor> action) {
+        return CascadeExecutor.run(relations, this::cacheClear, action);
+    }
+
+    private List<Row> findRelated(
+            TableMetadata<?> metadata, Collection<String> columns, ColumnMetadata column, Collection<?> values) {
+        return relations.find(metadata, columns, column, values);
     }
 
     public Storage getStorage() {

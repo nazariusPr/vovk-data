@@ -5,7 +5,6 @@ import static org.nazarius.VovkDataCore.utils.GeneralUtils.isValidUUID;
 import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKey;
 import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKeyValue;
 import static org.nazarius.VovkDataCore.utils.MetadataUtils.setPrimaryKeyValue;
-import static org.nazarius.VovkORM.sql.common.Where.column;
 import static org.nazarius.VovkORM.utils.JdbcUtils.bind;
 import static org.nazarius.VovkORM.utils.JdbcUtils.withStatement;
 
@@ -24,16 +23,19 @@ import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.engine.mapper.DataRow;
 import org.nazarius.VovkDataCore.enums.GenerationType;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
+import org.nazarius.VovkDataCore.metadata.CompositeKeyMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkORM.api.DataAccessException;
 import org.nazarius.VovkORM.api.SqlEntityPersister;
 import org.nazarius.VovkORM.sql.builder.Delete;
 import org.nazarius.VovkORM.sql.builder.Insert;
 import org.nazarius.VovkORM.sql.builder.SQLBuilder;
+import org.nazarius.VovkORM.sql.builder.Select;
 import org.nazarius.VovkORM.sql.builder.SqlStatement;
 import org.nazarius.VovkORM.sql.builder.Update;
 import org.nazarius.VovkORM.sql.common.Where;
 import org.nazarius.VovkORM.sql.dialect.Dialect;
+import org.nazarius.VovkORM.utils.KeyConditions;
 
 public class JdbcEntityPersister implements SqlEntityPersister {
     private final EntityValidator validator;
@@ -55,9 +57,8 @@ public class JdbcEntityPersister implements SqlEntityPersister {
         }
 
         final String TABLE = metadata.getTableName();
-        final String PRIMARY_KEY = primaryKey.getColumnName();
 
-        Delete sql = Delete.delete().from(TABLE).where(column(PRIMARY_KEY).eq(id));
+        Delete sql = Delete.delete().from(TABLE).where(KeyConditions.eq(primaryKey, id));
         return executePersistAction(connection, TABLE, sql);
     }
 
@@ -72,9 +73,8 @@ public class JdbcEntityPersister implements SqlEntityPersister {
         }
 
         final String TABLE = metadata.getTableName();
-        final String PRIMARY_KEY = primaryKey.getColumnName();
 
-        Where where = column(PRIMARY_KEY).in(ids);
+        Where where = KeyConditions.in(primaryKey, ids);
         Delete sql = Delete.delete().from(TABLE).where(where);
 
         return executePersistAction(connection, TABLE, sql);
@@ -122,9 +122,27 @@ public class JdbcEntityPersister implements SqlEntityPersister {
         ColumnMetadata primaryKey = requirePrimaryKey(metadata);
         Object id = requirePrimaryKeyValue(metadata, entity);
 
-        Where where = Where.column(primaryKey.getColumnName()).eq(id);
+        Where where = KeyConditions.eq(primaryKey, id);
+        if (metadata.getColumns().values().stream().allMatch(ColumnMetadata::isPrimaryKey)) {
+            // Nothing to set, as in a table that only links two others
+            return exists(connection, metadata, where) ? 1 : 0;
+        }
+
         Update update = buildUpdateStatement(entity, metadata, where);
         return update(connection, update);
+    }
+
+    private boolean exists(Connection connection, TableMetadata<?> metadata, Where where) {
+        String[] columns = requirePrimaryKey(metadata).getColumnNames().toArray(String[]::new);
+        Select select = Select.select(columns).from(metadata.getTableName()).where(where);
+
+        return withStatement(connection, select, dialect, stmt -> {
+            try (ResultSet rs = stmt.executeQuery()) {
+                return rs.next();
+            } catch (SQLException e) {
+                throw new DataAccessException("Failed to read from table: " + metadata.getTableName(), e);
+            }
+        });
     }
 
     @Override
@@ -153,6 +171,9 @@ public class JdbcEntityPersister implements SqlEntityPersister {
 
         for (T entity : entities) {
             validator.validateOrThrow(entity, metadata);
+            if (metadata.getPrimaryKey() instanceof CompositeKeyMetadata) {
+                requirePrimaryKeyValue(metadata, entity);
+            }
         }
 
         ColumnMetadata primaryKey = metadata.getPrimaryKey();

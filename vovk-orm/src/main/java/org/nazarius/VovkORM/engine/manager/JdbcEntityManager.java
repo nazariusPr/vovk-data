@@ -9,7 +9,9 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
+import java.util.function.ToIntBiFunction;
 import javax.sql.DataSource;
 import org.nazarius.VovkDataCore.api.DataStore;
 import org.nazarius.VovkDataCore.api.EntityMapper;
@@ -19,8 +21,12 @@ import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.dsl.AbstractQuery;
 import org.nazarius.VovkDataCore.engine.cache.L1CacheManager;
 import org.nazarius.VovkDataCore.engine.mapper.DefaultEntityMapper;
+import org.nazarius.VovkDataCore.engine.relation.CascadeExecutor;
+import org.nazarius.VovkDataCore.engine.relation.RelationalEntityMapper;
 import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
 import org.nazarius.VovkDataCore.engine.validator.DefaultEntityValidator;
+import org.nazarius.VovkDataCore.enums.CascadeType;
+import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.utils.Page;
 import org.nazarius.VovkDataCore.utils.Pageable;
@@ -31,6 +37,7 @@ import org.nazarius.VovkORM.api.SqlEntityReader;
 import org.nazarius.VovkORM.dsl.JdbcQuery;
 import org.nazarius.VovkORM.engine.persister.JdbcEntityPersister;
 import org.nazarius.VovkORM.engine.reader.JdbcEntityReader;
+import org.nazarius.VovkORM.engine.relation.JdbcRelationOperations;
 import org.nazarius.VovkORM.sql.builder.Delete;
 import org.nazarius.VovkORM.sql.builder.Select;
 import org.nazarius.VovkORM.sql.builder.Update;
@@ -52,7 +59,7 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
 
             EntityValidator validator = new DefaultEntityValidator();
 
-            this.mapper = new DefaultEntityMapper();
+            this.mapper = new RelationalEntityMapper(new DefaultEntityMapper(), this::findRelated);
             this.scanner = DefaultEntityScanner.getInstance();
             this.reader = new JdbcEntityReader(mapper, dialect);
             this.persister = new JdbcEntityPersister(validator, dialect);
@@ -64,18 +71,12 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
 
     @Override
     public <T> int save(T entity, Class<T> clazz) {
-        return withTransaction(conn -> {
-            TableMetadata<T> metadata = scanner.scan(clazz);
-            return persister.insert(conn, metadata, entity);
-        });
+        return cascading((conn, cascade) -> cascade.save(scanner.scan(clazz), List.of(entity)));
     }
 
     @Override
     public <T> int saveAll(Collection<T> entities, Class<T> clazz) {
-        return withTransaction(conn -> {
-            TableMetadata<T> metadata = scanner.scan(clazz);
-            return persister.insert(conn, metadata, entities);
-        });
+        return cascading((conn, cascade) -> cascade.save(scanner.scan(clazz), entities));
     }
 
     @Override
@@ -158,20 +159,17 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
 
     @Override
     public <T> int update(T entity, Class<T> clazz) {
-        return withConnection(conn -> {
-            TableMetadata<T> metadata = scanner.scan(clazz);
+        TableMetadata<T> metadata = scanner.scan(clazz);
+        int result = cascading((conn, cascade) -> cascade.update(metadata, entity));
 
-            int result = persister.update(conn, metadata, entity);
+        Object key = cacheKey(requirePrimaryKeyValue(metadata, entity), metadata);
+        if (result > 0) {
+            cachePut(key, entity, clazz);
+        } else {
+            cacheEvict(key, clazz);
+        }
 
-            Object key = cacheKey(requirePrimaryKeyValue(metadata, entity), metadata);
-            if (result > 0) {
-                cachePut(key, entity, clazz);
-            } else {
-                cacheEvict(key, clazz);
-            }
-
-            return result;
-        });
+        return result;
     }
 
     @Override
@@ -213,6 +211,10 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
 
     @Override
     public <T> int deleteById(Object id, Class<T> clazz) {
+        if (id != null && scanner.scan(clazz).cascades(CascadeType.REMOVE)) {
+            return cascading((conn, cascade) -> cascade.delete(scanner.scan(clazz), List.of(id)));
+        }
+
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
             int result = persister.deleteById(conn, metadata, id);
@@ -225,6 +227,10 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
 
     @Override
     public <T> int deleteByIds(Collection<Object> ids, Class<T> clazz) {
+        if (ids != null && !ids.isEmpty() && scanner.scan(clazz).cascades(CascadeType.REMOVE)) {
+            return cascading((conn, cascade) -> cascade.delete(scanner.scan(clazz), ids));
+        }
+
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
             int result = persister.deleteByIds(conn, metadata, ids);
@@ -239,6 +245,10 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
 
     @Override
     public <T> int delete(T entity, Class<T> clazz) {
+        if (scanner.scan(clazz).cascades(CascadeType.REMOVE)) {
+            return deleteById(requirePrimaryKeyValue(scanner.scan(clazz), entity), clazz);
+        }
+
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
             Object id = requirePrimaryKeyValue(metadata, entity);
@@ -252,6 +262,10 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
 
     @Override
     public <T> int deleteAll(Class<T> clazz) {
+        if (scanner.scan(clazz).cascades(CascadeType.REMOVE)) {
+            return deleteCascading(null, scanner.scan(clazz));
+        }
+
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
             int result = persister.delete(conn, metadata);
@@ -282,6 +296,10 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
 
     @Override
     public <T> int delete(Where where, Class<T> clazz) {
+        if (scanner.scan(clazz).cascades(CascadeType.REMOVE)) {
+            return deleteCascading(where, scanner.scan(clazz));
+        }
+
         return withConnection(conn -> {
             TableMetadata<T> metadata = scanner.scan(clazz);
             try {
@@ -290,6 +308,49 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
                 cacheClearAll();
             }
         });
+    }
+
+    private <T> int deleteCascading(Where where, TableMetadata<T> metadata) {
+        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+        Select select = Select.select(primaryKey.getColumnNames().toArray(String[]::new))
+                .from(metadata.getTableName());
+        if (where != null) {
+            select.where(where);
+        }
+
+        return cascading((conn, cascade) -> {
+            List<Object> ids = reader.fetchStore(conn, select).rows().stream()
+                    .map(primaryKey::read)
+                    .toList();
+            return cascade.delete(metadata, ids);
+        });
+    }
+
+    private int cascading(ToIntBiFunction<Connection, CascadeExecutor> action) {
+        AtomicReference<CascadeExecutor> started = new AtomicReference<>();
+        try {
+            return withTransaction(conn -> {
+                CascadeExecutor cascade = new CascadeExecutor(new JdbcRelationOperations(conn, reader, persister));
+                started.set(cascade);
+                return action.applyAsInt(conn, cascade);
+            });
+        } catch (RuntimeException | Error e) {
+            if (started.get() != null) {
+                started.get().restoreKeys();
+            }
+            throw e;
+        } finally {
+            // Only after the commit: until then other threads still read, and would cache, the old state
+            if (started.get() != null) {
+                started.get().getRelatedClasses().forEach(this::cacheClear);
+            }
+        }
+    }
+
+    // For lazy entities, which are loaded after the connection that found them is closed
+    private List<Row> findRelated(
+            TableMetadata<?> metadata, Collection<String> columns, ColumnMetadata column, Collection<?> values) {
+        return withConnection(conn -> JdbcRelationOperations.find(conn, reader, metadata, columns, column, values));
     }
 
     // Equal ids can arrive as different types (1 and 1L, a UUID and its text), so entries are keyed by text

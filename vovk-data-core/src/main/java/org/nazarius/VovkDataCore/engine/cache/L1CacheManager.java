@@ -5,6 +5,10 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import org.nazarius.VovkDataCore.engine.relation.LazyEntities;
+import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
+import org.nazarius.VovkDataCore.metadata.CompositeKeyMetadata;
+import org.nazarius.VovkDataCore.metadata.TableMetadata;
 
 public abstract class L1CacheManager {
     private final Map<Class<?>, Map<Object, Object>> l1Cache = new ConcurrentHashMap<>();
@@ -17,7 +21,12 @@ public abstract class L1CacheManager {
     }
 
     protected <T> void cachePut(Object id, T entity, Class<T> clazz) {
-        Object copy = copyOf(entity);
+        // Related entities change on their own, and a cached copy would keep serving their old state
+        // (and a composite key can be an object that the caller still changes)
+        TableMetadata<T> metadata = DefaultEntityScanner.scanStatic(clazz);
+        boolean uncacheable =
+                !metadata.getRelations().isEmpty() || metadata.getPrimaryKey() instanceof CompositeKeyMetadata;
+        Object copy = uncacheable ? null : copyOf(LazyEntities.unwrap(entity));
         if (copy == null) {
             cacheEvict(id, clazz);
             return;

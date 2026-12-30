@@ -1,5 +1,6 @@
 dependencies {
-    // add dependencies here if needed
+    // Subclasses that stand in for lazily loaded entities
+    implementation("net.bytebuddy:byte-buddy:1.15.11")
 }
 
 // Specific publishing settings for this artifact

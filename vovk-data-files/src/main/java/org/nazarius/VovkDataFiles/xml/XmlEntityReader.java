@@ -44,38 +44,19 @@ public class XmlEntityReader implements FileEntityReader<XmlFileDescriptor> {
 
     @Override
     public <T> List<T> findAll(XmlFileDescriptor descriptor, TableMetadata<T> metadata) {
-        return processXml(descriptor, nodes -> {
-            List<T> elems = new ArrayList<>();
-
-            for (JsonNode node : nodes) {
-                Row row = toRow(node, metadata);
-                T obj = entityMapper.mapToEntity(row, metadata);
-                elems.add(obj);
-            }
-
-            return elems;
-        });
+        return entityMapper.mapToEntities(fetchStore(descriptor, metadata).rows(), metadata);
     }
 
     @Override
     public <T> T findById(XmlFileDescriptor descriptor, TableMetadata<T> metadata, Object id) {
-        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+        requirePrimaryKey(metadata);
 
-        return processXml(descriptor, nodes -> {
-            for (JsonNode node : nodes) {
-                Row row = toRow(node, metadata);
-
-                String pkColumn = primaryKey.getColumnName();
-                Class<?> columnType = primaryKey.getField().getType();
-                Object value = convertValue(row.get(pkColumn), columnType);
-
-                if (Objects.equals(id, value)) {
-                    return entityMapper.mapToEntity(row, metadata);
-                }
+        for (Row row : fetchStore(descriptor, metadata).rows()) {
+            if (Objects.equals(id, row.getId())) {
+                return entityMapper.mapToEntity(row, metadata);
             }
-
-            return null;
-        });
+        }
+        return null;
     }
 
     @Override
@@ -86,36 +67,22 @@ public class XmlEntityReader implements FileEntityReader<XmlFileDescriptor> {
 
     @Override
     public <T> List<T> find(XmlFileDescriptor descriptor, TableMetadata<T> metadata, Predicate<T> predicate) {
-        return processXml(descriptor, nodes -> {
-            List<T> elems = new ArrayList<>();
-
-            for (JsonNode node : nodes) {
-                Row row = toRow(node, metadata);
-                T obj = entityMapper.mapToEntity(row, metadata);
-
-                if (predicate.test(obj)) {
-                    elems.add(obj);
-                }
-            }
-
-            return elems;
-        });
+        List<T> entities = findAll(descriptor, metadata);
+        entities.removeIf(predicate.negate());
+        return entities;
     }
 
     @Override
     public <T> Row fetchRow(XmlFileDescriptor descriptor, TableMetadata<T> metadata, Predicate<T> predicate) {
-        return processXml(descriptor, nodes -> {
-            for (JsonNode node : nodes) {
-                Row row = toRow(node, metadata);
-                T obj = entityMapper.mapToEntity(row, metadata);
+        List<Row> rows = fetchStore(descriptor, metadata).rows();
+        List<T> entities = entityMapper.mapToEntities(rows, metadata);
 
-                if (predicate.test(obj)) {
-                    return row;
-                }
+        for (int i = 0; i < rows.size(); i++) {
+            if (predicate.test(entities.get(i))) {
+                return rows.get(i);
             }
-
-            return null;
-        });
+        }
+        return null;
     }
 
     @Override
@@ -133,7 +100,6 @@ public class XmlEntityReader implements FileEntityReader<XmlFileDescriptor> {
     }
 
     private <T> Row toRow(JsonNode node, TableMetadata<T> metadata) {
-        Object id = null;
         LinkedHashMap<String, Object> values = new LinkedHashMap<>();
 
         for (ColumnMetadata column : metadata.getColumns().values()) {
@@ -141,17 +107,13 @@ public class XmlEntityReader implements FileEntityReader<XmlFileDescriptor> {
 
             JsonNode valueNode = node.get(columnName);
             String raw = textOf(valueNode, columnName);
-            Class<?> type = column.getField().getType();
+            Class<?> type = column.getType();
             Object value = defaultIfPrimitive(convertValue(raw, type), type);
 
             values.put(columnName, value);
-
-            if (column.isPrimaryKey()) {
-                id = value;
-            }
         }
 
-        return new DataRow(id, values);
+        return DataRow.of(metadata, values);
     }
 
     // Jackson turns attributes and child elements into objects and arrays, whose asText() is silently empty

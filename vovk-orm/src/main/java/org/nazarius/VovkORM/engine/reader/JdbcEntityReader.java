@@ -2,7 +2,6 @@ package org.nazarius.VovkORM.engine.reader;
 
 import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKey;
 import static org.nazarius.VovkORM.sql.builder.Select.select;
-import static org.nazarius.VovkORM.sql.common.Where.column;
 import static org.nazarius.VovkORM.utils.JdbcUtils.withStatement;
 
 import java.sql.Connection;
@@ -18,6 +17,7 @@ import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.engine.mapper.DataRow;
 import org.nazarius.VovkDataCore.engine.mapper.ListDataStore;
+import org.nazarius.VovkDataCore.engine.relation.RelationalEntityMapper;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.utils.Page;
@@ -27,10 +27,12 @@ import org.nazarius.VovkDataCore.utils.SortField;
 import org.nazarius.VovkORM.api.DataAccessException;
 import org.nazarius.VovkORM.api.SqlEntityReader;
 import org.nazarius.VovkORM.dsl.DslTranslator;
+import org.nazarius.VovkORM.engine.relation.JdbcRelationOperations;
 import org.nazarius.VovkORM.sql.builder.Select;
 import org.nazarius.VovkORM.sql.common.Column;
 import org.nazarius.VovkORM.sql.common.Where;
 import org.nazarius.VovkORM.sql.dialect.Dialect;
+import org.nazarius.VovkORM.utils.KeyConditions;
 
 public class JdbcEntityReader implements SqlEntityReader {
     private final EntityMapper mapper;
@@ -61,29 +63,15 @@ public class JdbcEntityReader implements SqlEntityReader {
 
         final String TABLE = metadata.getTableName();
         final String[] COLUMNS = getColumnNames(metadata);
-        final String PRIMARY_KEY = primaryKey.getColumnName();
 
-        Select sql = select(COLUMNS).from(TABLE).where(column(PRIMARY_KEY).eq(id));
+        Select sql = select(COLUMNS).from(TABLE).where(KeyConditions.eq(primaryKey, id));
 
-        return withStatement(connection, sql, dialect, stmt -> {
-            try (ResultSet rs = stmt.executeQuery()) {
-                if (!rs.next()) {
-                    return null;
-                }
-
-                Row row = toRow(rs, metadata);
-                T entity = mapper.mapToEntity(row, metadata);
-
-                if (rs.next()) {
-                    throw new IllegalStateException(
-                            String.format("Expected one result but found multiple for ID: %s in table: %s", id, TABLE));
-                }
-
-                return entity;
-            } catch (SQLException e) {
-                throw new DataAccessException("Failed to read from table: " + TABLE, e);
-            }
-        });
+        List<Row> rows = withStatement(connection, sql, dialect, stmt -> readRows(stmt, metadata));
+        if (rows.size() > 1) {
+            throw new IllegalStateException(
+                    String.format("Expected one result but found multiple for ID: %s in table: %s", id, TABLE));
+        }
+        return rows.isEmpty() ? null : mapperFor(connection).mapToEntity(rows.getFirst(), metadata);
     }
 
     @Override
@@ -175,25 +163,15 @@ public class JdbcEntityReader implements SqlEntityReader {
         try {
             ResultSetMetaData meta = rs.getMetaData();
             int columnCount = meta.getColumnCount();
-            Object id = null;
             LinkedHashMap<String, Object> values = new LinkedHashMap<>();
-
-            String pkName = null;
-            if (metadata != null && metadata.getPrimaryKey() != null) {
-                pkName = metadata.getPrimaryKey().getColumnName();
-            }
 
             for (int i = 1; i <= columnCount; i++) {
                 String columnName = meta.getColumnLabel(i);
                 Object value = rs.getObject(i);
                 values.put(columnName, value);
-
-                if (columnName.equalsIgnoreCase(pkName)) {
-                    id = value;
-                }
             }
 
-            return new DataRow(id, values);
+            return metadata == null ? new DataRow(null, values) : DataRow.of(metadata, values);
 
         } catch (SQLException e) {
             throw new DataAccessException("Failed to read row from ResultSet", e);
@@ -250,22 +228,32 @@ public class JdbcEntityReader implements SqlEntityReader {
     }
 
     private <T> List<T> executeSelect(Connection connection, TableMetadata<T> metadata, String sql) {
-        return withStatement(connection, sql, stmt -> readEntities(stmt, metadata));
+        List<Row> rows = withStatement(connection, sql, stmt -> readRows(stmt, metadata));
+        return mapperFor(connection).mapToEntities(rows, metadata);
     }
 
     private <T> List<T> executeSelect(Connection connection, TableMetadata<T> metadata, Select select) {
-        return withStatement(connection, select, dialect, stmt -> readEntities(stmt, metadata));
+        List<Row> rows = withStatement(connection, select, dialect, stmt -> readRows(stmt, metadata));
+        return mapperFor(connection).mapToEntities(rows, metadata);
     }
 
-    private <T> List<T> readEntities(PreparedStatement stmt, TableMetadata<T> metadata) {
+    // Related entities are read through the same connection: a second one could run a pool dry, and would not see what
+    // the current transaction has changed
+    private EntityMapper mapperFor(Connection connection) {
+        if (mapper instanceof RelationalEntityMapper relational) {
+            return relational.readingFrom((metadata, columns, column, values) ->
+                    JdbcRelationOperations.find(connection, this, metadata, columns, column, values));
+        }
+        return mapper;
+    }
+
+    private <T> List<Row> readRows(PreparedStatement stmt, TableMetadata<T> metadata) {
         try (ResultSet rs = stmt.executeQuery()) {
-            List<T> results = new ArrayList<>();
+            List<Row> rows = new ArrayList<>();
             while (rs.next()) {
-                Row row = toRow(rs, metadata);
-                T entity = mapper.mapToEntity(row, metadata);
-                results.add(entity);
+                rows.add(toRow(rs, metadata));
             }
-            return results;
+            return rows;
         } catch (SQLException e) {
             throw new DataAccessException("Failed to read entities from table: " + metadata.getTableName(), e);
         }
