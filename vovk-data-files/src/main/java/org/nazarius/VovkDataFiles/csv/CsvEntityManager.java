@@ -1,9 +1,8 @@
 package org.nazarius.VovkDataFiles.csv;
 
+import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 import org.nazarius.VovkDataCore.api.DataStore;
@@ -22,11 +21,13 @@ import org.nazarius.VovkDataCore.engine.relation.StoreRelationOperations;
 import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
 import org.nazarius.VovkDataCore.engine.validator.DefaultEntityValidator;
 import org.nazarius.VovkDataCore.enums.CascadeType;
+import org.nazarius.VovkDataCore.enums.SchemaMode;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.utils.Page;
 import org.nazarius.VovkDataCore.utils.Pageable;
 import org.nazarius.VovkDataFiles.api.FileEntityManager;
+import org.nazarius.VovkDataFiles.api.FileRegistry;
 
 public class CsvEntityManager extends L1CacheManager implements FileEntityManager<CsvFileDescriptor> {
 
@@ -36,9 +37,25 @@ public class CsvEntityManager extends L1CacheManager implements FileEntityManage
     private final CsvEntityPersister persister;
     private final RelationOperations relations;
 
-    private final Map<Class<?>, CsvFileDescriptor> registeredFiles = new ConcurrentHashMap<>();
+    private final FileRegistry<CsvFileDescriptor> files;
 
+    /** A manager whose files all have to exist and to be registered */
     public CsvEntityManager() {
+        this(null, SchemaMode.NONE);
+    }
+
+    /**
+     * A manager that keeps every entity in a file of this directory, named after its table: {@code users.csv}.
+     * Whatever is missing is created, including the directory, see {@link SchemaMode#UPDATE}. The files have a header and are separated by commas.
+     *
+     * <p>A file with another name or layout can still be registered.
+     */
+    public CsvEntityManager(Path directory) {
+        this(directory, SchemaMode.UPDATE);
+    }
+
+    /** @param directory may be null if every file is registered */
+    public CsvEntityManager(Path directory, SchemaMode schemaMode) {
         EntityValidator validator = new DefaultEntityValidator();
 
         this.mapper = new RelationalEntityMapper(new DefaultEntityMapper(), this::findRelated);
@@ -46,6 +63,8 @@ public class CsvEntityManager extends L1CacheManager implements FileEntityManage
         this.persister = new CsvEntityPersister(validator, this.reader, mapper);
         this.scanner = DefaultEntityScanner.getInstance();
         this.relations = new StoreRelationOperations<>(reader, persister, this::descriptorFor);
+        this.files =
+                new FileRegistry<>("CSV", directory, schemaMode, path -> new CsvFileDescriptor(path, true), persister);
     }
 
     @Override
@@ -227,19 +246,16 @@ public class CsvEntityManager extends L1CacheManager implements FileEntityManage
 
     @Override
     public <T> boolean register(CsvFileDescriptor descriptor, Class<T> clazz) {
-        CsvFileDescriptor existing = registeredFiles.putIfAbsent(clazz, descriptor);
-        if (existing != null) {
-            throw new IllegalStateException("CSV file already registered for " + clazz.getSimpleName());
-        }
+        files.register(descriptor, clazz);
         return true;
     }
 
     @Override
     public <T> boolean unregister(Class<T> clazz) {
-        CsvFileDescriptor removed = registeredFiles.remove(clazz);
+        boolean removed = files.unregister(clazz);
         // Entities cached from the old file must not be served for the next one
         cacheClear(clazz);
-        return removed != null;
+        return removed;
     }
 
     private int cascading(ToIntFunction<CascadeExecutor> action) {
@@ -252,10 +268,6 @@ public class CsvEntityManager extends L1CacheManager implements FileEntityManage
     }
 
     private <T> CsvFileDescriptor descriptorFor(Class<T> clazz) {
-        CsvFileDescriptor descriptor = registeredFiles.get(clazz);
-        if (descriptor == null) {
-            throw new IllegalStateException("No CSV file registered for " + clazz.getSimpleName());
-        }
-        return descriptor;
+        return files.find(scanner.scan(clazz));
     }
 }

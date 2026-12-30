@@ -6,6 +6,7 @@ import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.UUID;
 
@@ -113,6 +114,14 @@ public class GeneralUtils {
             if (targetType == Byte.class || targetType == byte.class) {
                 return number.byteValue();
             }
+            // Oracle has no boolean columns, so they are stored as 0 and 1
+            if (targetType == Boolean.class || targetType == boolean.class) {
+                return number.doubleValue() != 0;
+            }
+        }
+
+        if (value instanceof OffsetDateTime dateTime && targetType == Instant.class) {
+            return dateTime.toInstant();
         }
 
         // SQL Date → Java Time

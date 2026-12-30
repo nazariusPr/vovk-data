@@ -1,10 +1,15 @@
 package org.nazarius.VovkORM.sql.dialect;
 
+import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.sql.Timestamp;
 import java.sql.Types;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +29,23 @@ public class PostgresDialect implements Dialect {
         TYPE_MAPPING.put(Boolean.class, "BOOLEAN");
         TYPE_MAPPING.put(boolean.class, "BOOLEAN");
         TYPE_MAPPING.put(String.class, "TEXT");
+        TYPE_MAPPING.put(Short.class, "SMALLINT");
+        TYPE_MAPPING.put(short.class, "SMALLINT");
+        TYPE_MAPPING.put(Byte.class, "SMALLINT");
+        TYPE_MAPPING.put(byte.class, "SMALLINT");
+        TYPE_MAPPING.put(Double.class, "DOUBLE PRECISION");
+        TYPE_MAPPING.put(double.class, "DOUBLE PRECISION");
+        TYPE_MAPPING.put(Float.class, "REAL");
+        TYPE_MAPPING.put(float.class, "REAL");
+        TYPE_MAPPING.put(BigDecimal.class, "NUMERIC");
+        TYPE_MAPPING.put(UUID.class, "UUID");
+        TYPE_MAPPING.put(LocalDate.class, "DATE");
+        TYPE_MAPPING.put(LocalDateTime.class, "TIMESTAMP");
+        TYPE_MAPPING.put(Instant.class, "TIMESTAMP WITH TIME ZONE");
+        TYPE_MAPPING.put(byte[].class, "BYTEA");
+        TYPE_MAPPING.put(Timestamp.class, "TIMESTAMP");
+        TYPE_MAPPING.put(java.util.Date.class, "TIMESTAMP");
+        TYPE_MAPPING.put(java.sql.Date.class, "DATE");
     }
 
     @Override
@@ -49,6 +71,14 @@ public class PostgresDialect implements Dialect {
     @Override
     public String getColumnType(Class<?> javaType) {
         return TYPE_MAPPING.getOrDefault(javaType, "TEXT");
+    }
+
+    @Override
+    public String getColumnType(Class<?> javaType, int length) {
+        if (javaType == String.class || javaType.isEnum()) {
+            return "VARCHAR(" + length + ")";
+        }
+        return TYPE_MAPPING.get(javaType);
     }
 
     @Override

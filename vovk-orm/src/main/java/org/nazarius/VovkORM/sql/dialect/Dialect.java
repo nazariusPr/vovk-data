@@ -3,9 +3,12 @@ package org.nazarius.VovkORM.sql.dialect;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
+import java.sql.Time;
+import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
+import java.util.Date;
 import java.util.UUID;
 import java.util.function.Function;
 import org.nazarius.VovkORM.sql.builder.Insert;
@@ -16,6 +19,9 @@ public interface Dialect {
     String getLimitOffsetClause(long limit, long offset);
 
     String getColumnType(Class<?> javaType);
+
+    /** Type of a column to be created, or null if values of the Java type cannot be stored and read back */
+    String getColumnType(Class<?> javaType, int length);
 
     default String getLiteral(Object value) {
         if (value == null) {
@@ -43,6 +49,10 @@ public interface Dialect {
             case Character c -> statement.setString(index, c.toString());
             case Instant instant -> statement.setObject(index, instant.atOffset(ZoneOffset.UTC));
             case ZonedDateTime zoned -> statement.setObject(index, zoned.toOffsetDateTime());
+            case java.sql.Date date -> statement.setDate(index, date);
+            case Time time -> statement.setTime(index, time);
+            case Timestamp timestamp -> statement.setTimestamp(index, timestamp);
+            case Date date -> statement.setTimestamp(index, new Timestamp(date.getTime())); // unknown to some drivers
             default -> statement.setObject(index, value);
         }
     }

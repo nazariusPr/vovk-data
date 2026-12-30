@@ -1,8 +1,14 @@
 package org.nazarius.VovkORM.sql.dialect;
 
+import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Function;
 import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkORM.sql.builder.Insert;
@@ -18,6 +24,22 @@ public class OracleDialect implements Dialect {
         TYPE_MAPPING.put(Boolean.class, "NUMBER(1)");
         TYPE_MAPPING.put(boolean.class, "NUMBER(1)");
         TYPE_MAPPING.put(String.class, "VARCHAR2(255)");
+        TYPE_MAPPING.put(Short.class, "NUMBER(5)");
+        TYPE_MAPPING.put(short.class, "NUMBER(5)");
+        TYPE_MAPPING.put(Byte.class, "NUMBER(3)");
+        TYPE_MAPPING.put(byte.class, "NUMBER(3)");
+        TYPE_MAPPING.put(Double.class, "FLOAT(126)");
+        TYPE_MAPPING.put(double.class, "FLOAT(126)");
+        TYPE_MAPPING.put(Float.class, "FLOAT(63)");
+        TYPE_MAPPING.put(float.class, "FLOAT(63)");
+        TYPE_MAPPING.put(BigDecimal.class, "NUMBER");
+        TYPE_MAPPING.put(UUID.class, "VARCHAR2(36)");
+        TYPE_MAPPING.put(LocalDate.class, "DATE");
+        TYPE_MAPPING.put(LocalDateTime.class, "TIMESTAMP");
+        TYPE_MAPPING.put(Instant.class, "TIMESTAMP WITH TIME ZONE");
+        TYPE_MAPPING.put(Timestamp.class, "TIMESTAMP");
+        TYPE_MAPPING.put(java.util.Date.class, "TIMESTAMP");
+        TYPE_MAPPING.put(java.sql.Date.class, "DATE");
     }
 
     @Override
@@ -43,6 +65,20 @@ public class OracleDialect implements Dialect {
     @Override
     public String getColumnType(Class<?> javaType) {
         return TYPE_MAPPING.getOrDefault(javaType, "VARCHAR2(255)");
+    }
+
+    @Override
+    public String getColumnType(Class<?> javaType, int length) {
+        if (javaType == String.class || javaType.isEnum()) {
+            return "VARCHAR2(" + length + " CHAR)";
+        }
+        return TYPE_MAPPING.get(javaType);
+    }
+
+    @Override
+    public String getLiteral(Object value) {
+        // Oracle has no boolean columns, see the type mapping
+        return value instanceof Boolean bool ? (bool ? "1" : "0") : Dialect.super.getLiteral(value);
     }
 
     @Override
