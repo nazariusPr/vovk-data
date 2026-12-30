@@ -22,6 +22,7 @@ import org.nazarius.VovkDataCore.engine.relation.StoreRelationOperations;
 import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
 import org.nazarius.VovkDataCore.engine.validator.DefaultEntityValidator;
 import org.nazarius.VovkDataCore.enums.CascadeType;
+import org.nazarius.VovkDataCore.enums.SchemaMode;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.utils.Page;
@@ -41,8 +42,18 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
     private final EntityMapper mapper;
     private final Storage storage;
     private final RelationOperations relations;
+    private final SchemaMode schemaMode;
 
+    /** A manager whose tables all have to be registered */
     public DefaultInMemoryEntityManager(Storage storage) {
+        this(storage, SchemaMode.NONE);
+    }
+
+    /**
+     * @param schemaMode whether a table that is not registered is created on first use. Tables have no fixed columns, so
+     *     {@link SchemaMode#CREATE_MISSING} and {@link SchemaMode#UPDATE} do the same.
+     */
+    public DefaultInMemoryEntityManager(Storage storage, SchemaMode schemaMode) {
         EntityValidator validator = new DefaultEntityValidator();
 
         this.mapper = new RelationalEntityMapper(new DefaultEntityMapper(), this::findRelated);
@@ -50,7 +61,8 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
         this.reader = new DefaultInMemoryEntityReader(mapper);
         this.persister = new DefaultInMemoryEntityPersister(validator, mapper);
         this.storage = storage;
-        this.relations = new StoreRelationOperations<>(reader, persister, clazz -> storage);
+        this.schemaMode = schemaMode;
+        this.relations = new StoreRelationOperations<>(reader, persister, this::storageFor);
     }
 
     @Override
@@ -81,13 +93,13 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
     @Override
     public <T> Page<T> readPage(Pageable pageable, Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
-        return reader.readPage(storage, metadata, pageable);
+        return reader.readPage(storageFor(clazz), metadata, pageable);
     }
 
     @Override
     public <T> List<T> findAll(Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
-        return reader.findAll(storage, metadata);
+        return reader.findAll(storageFor(clazz), metadata);
     }
 
     @Override
@@ -98,7 +110,7 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
         }
 
         TableMetadata<T> metadata = scanner.scan(clazz);
-        T entity = reader.findById(storage, metadata, id);
+        T entity = reader.findById(storageFor(clazz), metadata, id);
 
         if (entity != null) {
             cachePut(id, entity, clazz);
@@ -116,7 +128,7 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
     @Override
     public <T> DataStore fetchStore(Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
-        return reader.fetchStore(storage, metadata);
+        return reader.fetchStore(storageFor(clazz), metadata);
     }
 
     @Override
@@ -126,7 +138,7 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
             return cascading(cascade -> cascade.delete(metadata, List.of(id)));
         }
 
-        int result = persister.deleteById(storage, metadata, id);
+        int result = persister.deleteById(storageFor(clazz), metadata, id);
 
         cacheEvict(id, clazz);
 
@@ -140,7 +152,7 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
             return cascading(cascade -> cascade.delete(metadata, ids));
         }
 
-        int result = persister.deleteByIds(storage, metadata, ids);
+        int result = persister.deleteByIds(storageFor(clazz), metadata, ids);
 
         for (Object id : ids) {
             cacheEvict(id, clazz);
@@ -158,7 +170,7 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
             return cascading(cascade -> cascade.delete(metadata, List.of(id)));
         }
 
-        int result = persister.delete(storage, metadata, entity);
+        int result = persister.delete(storageFor(clazz), metadata, entity);
 
         cacheEvict(id, clazz);
 
@@ -169,13 +181,13 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
     public <T> int deleteAll(Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
         if (metadata.cascades(CascadeType.REMOVE)) {
-            List<Object> ids = reader.fetchStore(storage, metadata).rows().stream()
+            List<Object> ids = reader.fetchStore(storageFor(clazz), metadata).rows().stream()
                     .map(Row::getId)
                     .toList();
             return cascading(cascade -> cascade.delete(metadata, ids));
         }
 
-        int result = persister.delete(storage, metadata);
+        int result = persister.delete(storageFor(clazz), metadata);
 
         cacheClear(clazz);
 
@@ -233,7 +245,7 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
     @Override
     public <T> int deleteWhere(Predicate<T> predicate, Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
-        List<Object> ids = reader.find(storage, metadata, predicate).stream()
+        List<Object> ids = reader.find(storageFor(clazz), metadata, predicate).stream()
                 .map(metadata.getPrimaryKey()::getValue)
                 .toList();
 
@@ -243,9 +255,17 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
     @Override
     public <T> Row fetchRow(Predicate<T> predicate, Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
-        Row row = reader.fetchRow(storage, metadata, predicate);
+        Row row = reader.fetchRow(storageFor(clazz), metadata, predicate);
         // Copied, so that changing the result does not change the stored row
         return row == null ? null : new DataRow(row.getId(), new LinkedHashMap<>(row.values()));
+    }
+
+    private Storage storageFor(Class<?> clazz) {
+        String tableName = scanner.scan(clazz).getTableName();
+        if (schemaMode != SchemaMode.NONE && !storage.hasTable(tableName)) {
+            storage.registerTable(tableName);
+        }
+        return storage;
     }
 
     private int cascading(ToIntFunction<CascadeExecutor> action) {

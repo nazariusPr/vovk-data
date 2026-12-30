@@ -113,6 +113,11 @@ public class XmlEntityPersister implements FileEntityPersister<XmlFileDescriptor
         return FileLocks.withLock(descriptor.getPath(), () -> insertLocked(descriptor, metadata, entities));
     }
 
+    @Override
+    public void create(XmlFileDescriptor descriptor, TableMetadata<?> metadata) {
+        write(descriptor, metadata, List.of());
+    }
+
     private <T> int insertLocked(XmlFileDescriptor descriptor, TableMetadata<T> metadata, Collection<T> entities) {
         ColumnMetadata primaryKey = requirePrimaryKey(metadata);
         // Only AUTO keys are numeric sequences; UUID and manual keys must not be read as numbers
@@ -163,30 +168,35 @@ public class XmlEntityPersister implements FileEntityPersister<XmlFileDescriptor
 
     private <T> int rewriteXml(
             XmlFileDescriptor descriptor, TableMetadata<T> metadata, RowChange change, Collection<T> appendedEntities) {
+        List<Row> rows = reader.fetchStore(descriptor, metadata).rows();
+        List<Row> changedRows = change.apply(rows);
+
+        List<Row> newRows = new ArrayList<>();
+        int affected = 0;
+
+        for (int i = 0; i < rows.size(); i++) {
+            Row row = changedRows.get(i);
+            if (row != rows.get(i)) {
+                affected++; // deleted or updated
+            }
+            if (row != null) {
+                newRows.add(row);
+            }
+        }
+
+        for (T entity : appendedEntities) {
+            newRows.add(mapper.mapToRow(entity, metadata));
+            affected++;
+        }
+
+        write(descriptor, metadata, newRows);
+        return affected;
+    }
+
+    private void write(XmlFileDescriptor descriptor, TableMetadata<?> metadata, List<Row> newRows) {
+        Path path = descriptor.getPath();
         try {
-            Path path = descriptor.getPath();
-            List<Row> rows = reader.fetchStore(descriptor, metadata).rows();
-            List<Row> changedRows = change.apply(rows);
-
-            List<Row> newRows = new ArrayList<>();
-            int affected = 0;
-
-            for (int i = 0; i < rows.size(); i++) {
-                Row row = changedRows.get(i);
-                if (row != rows.get(i)) {
-                    affected++; // deleted or updated
-                }
-                if (row != null) {
-                    newRows.add(row);
-                }
-            }
-
-            for (T entity : appendedEntities) {
-                newRows.add(mapper.mapToRow(entity, metadata));
-                affected++;
-            }
-
-            Path tempFile = Files.createTempFile(path.getParent(), "temp-", ".xml");
+            Path tempFile = Files.createTempFile(path.toAbsolutePath().getParent(), "temp-", ".xml");
             try {
 
                 String rowElement = descriptor.getRowElementName();
@@ -218,9 +228,6 @@ public class XmlEntityPersister implements FileEntityPersister<XmlFileDescriptor
                 // Already gone after a successful move
                 Files.deleteIfExists(tempFile);
             }
-
-            return affected;
-
         } catch (IOException e) {
             throw new RuntimeException("Failed to rewrite XML file atomically: " + descriptor.getPath(), e);
         }

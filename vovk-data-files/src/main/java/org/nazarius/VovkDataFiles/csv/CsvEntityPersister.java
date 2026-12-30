@@ -111,6 +111,25 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
         return FileLocks.withLock(descriptor.getPath(), () -> insertLocked(descriptor, metadata, entities));
     }
 
+    @Override
+    public void create(CsvFileDescriptor descriptor, TableMetadata<?> metadata) {
+        List<String> header = metadata.getColumns().values().stream()
+                .map(ColumnMetadata::getColumnName)
+                .toList();
+        write(descriptor, descriptor.getPath(), header, List.of());
+    }
+
+    @Override
+    public void addMissingColumns(CsvFileDescriptor descriptor, TableMetadata<?> metadata) {
+        FileLocks.withLock(descriptor.getPath(), () -> {
+            CsvContent content = reader.read(descriptor, metadata, true);
+            // Also true without a header: a file that is empty gets one with the first entity
+            boolean complete = metadata.getColumns().values().stream()
+                    .allMatch(column -> content.positions().containsKey(column.getColumnName()));
+            return complete ? 0 : rewriteCsv(descriptor, metadata, content, RowChange.none(), List.of());
+        });
+    }
+
     private <T> int insertLocked(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Collection<T> entities) {
         ColumnMetadata primaryKey = requirePrimaryKey(metadata);
         // Only AUTO keys are numeric sequences; UUID and manual keys must not be read as numbers
@@ -156,13 +175,17 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
     private <T> int rewrite(
             CsvFileDescriptor descriptor, TableMetadata<T> metadata, RowChange change, Collection<T> appendedEntities) {
         return FileLocks.withLock(
-                descriptor.getPath(), () -> rewriteCsv(descriptor, metadata, change, appendedEntities));
+                descriptor.getPath(),
+                () -> rewriteCsv(descriptor, metadata, reader.read(descriptor, metadata), change, appendedEntities));
     }
 
     private <T> int rewriteCsv(
-            CsvFileDescriptor descriptor, TableMetadata<T> metadata, RowChange change, Collection<T> appendedEntities) {
+            CsvFileDescriptor descriptor,
+            TableMetadata<T> metadata,
+            CsvContent content,
+            RowChange change,
+            Collection<T> appendedEntities) {
         Path path = descriptor.getPath();
-        CsvContent content = reader.read(descriptor, metadata);
 
         // Keep the file's own column order and its unknown columns; new entity columns go to the end
         List<String> header = new ArrayList<>(content.header());
@@ -229,7 +252,7 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
                 .build();
 
         try {
-            Path tempFile = Files.createTempFile(path.getParent(), "temp-", ".csv");
+            Path tempFile = Files.createTempFile(path.toAbsolutePath().getParent(), "temp-", ".csv");
             try {
                 try (BufferedWriter writer = Files.newBufferedWriter(tempFile);
                         CSVPrinter printer = new CSVPrinter(writer, format)) {

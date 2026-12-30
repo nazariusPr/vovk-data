@@ -115,6 +115,11 @@ public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
     }
 
     CsvContent read(CsvFileDescriptor descriptor, TableMetadata<?> metadata) {
+        return read(descriptor, metadata, false);
+    }
+
+    /** @param updating whether missing columns are about to be added, so that they are expected */
+    CsvContent read(CsvFileDescriptor descriptor, TableMetadata<?> metadata, boolean updating) {
         CSVFormat format = CSVFormat.DEFAULT
                 .builder()
                 .setDelimiter(descriptor.getDelimiter())
@@ -129,7 +134,7 @@ public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
 
             if (descriptor.hasHeader() && !records.isEmpty()) {
                 List<String> header = records.removeFirst().toList();
-                return new CsvContent(header, matchHeader(header, columns, metadata, descriptor), records);
+                return new CsvContent(header, matchHeader(header, columns, metadata, descriptor, updating), records);
             }
 
             // Without a header to go by, columns are in the order of the entity's fields
@@ -155,7 +160,11 @@ public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
     }
 
     private Map<String, Integer> matchHeader(
-            List<String> header, List<String> columns, TableMetadata<?> metadata, CsvFileDescriptor descriptor) {
+            List<String> header,
+            List<String> columns,
+            TableMetadata<?> metadata,
+            CsvFileDescriptor descriptor,
+            boolean updating) {
         Map<String, Integer> positions = new HashMap<>();
         List<String> missing = new ArrayList<>();
 
@@ -177,7 +186,7 @@ public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
         boolean keyMissing =
                 primaryKey != null && primaryKey.getColumnNames().stream().anyMatch(missing::contains);
 
-        if (keyMissing || (!missing.isEmpty() && header.size() > positions.size())) {
+        if (keyMissing || (!updating && !missing.isEmpty() && header.size() > positions.size())) {
             throw new IllegalStateException("CSV header " + header + " of " + descriptor.getPath() + " does not match "
                     + metadata.getClazz().getSimpleName() + ", missing columns: " + missing);
         }
