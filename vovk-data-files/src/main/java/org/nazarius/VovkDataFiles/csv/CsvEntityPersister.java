@@ -11,13 +11,19 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import org.apache.commons.csv.CSVFormat;
 import org.apache.commons.csv.CSVPrinter;
+import org.apache.commons.csv.CSVRecord;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
@@ -26,10 +32,8 @@ import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.utils.MetadataUtils;
 import org.nazarius.VovkDataFiles.api.FileEntityPersister;
+import org.nazarius.VovkDataFiles.api.FileLocks;
 
-// TO DO :
-// 1. enhance with pk uniqueness
-// 2. take into considerations headers before persist action
 public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor> {
     private final EntityValidator validator;
     private final CsvEntityReader reader;
@@ -116,19 +120,35 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
             return 0;
         }
 
-        long currentId = (Long) getCurrentId(descriptor, metadata);
+        return FileLocks.withLock(descriptor.getPath(), () -> insertLocked(descriptor, metadata, entities));
+    }
+
+    private <T> int insertLocked(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Collection<T> entities) {
+        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+        // Only AUTO keys are numeric sequences; UUID and manual keys must not be read as numbers
+        long currentId =
+                primaryKey.getGenerationType() == GenerationType.AUTO ? getCurrentId(descriptor, metadata) : 0L;
+        // Manual keys come from the caller, so they can repeat
+        Set<Object> usedIds = primaryKey.getGenerationType() == GenerationType.MANUAL
+                ? getExistingIds(descriptor, metadata)
+                : Set.of();
         for (T entity : entities) {
             validator.validateOrThrow(entity, metadata);
 
             Object id;
-            ColumnMetadata primaryKey = requirePrimaryKey(metadata);
             switch (primaryKey.getGenerationType()) {
-                case MANUAL -> id = MetadataUtils.requirePrimaryKeyValue(metadata, entity);
+                case MANUAL -> {
+                    id = MetadataUtils.requirePrimaryKeyValue(metadata, entity);
+                    if (!usedIds.add(id)) {
+                        throw new IllegalStateException("Duplicate id: " + id);
+                    }
+                }
                 case AUTO -> {
                     currentId++;
                     id = convertValue(currentId, primaryKey.getField().getType());
                 }
-                case UUID -> id = UUID.randomUUID().toString();
+                case UUID -> id = convertValue(
+                        UUID.randomUUID().toString(), primaryKey.getField().getType());
                 default -> throw new IllegalStateException(
                         "Unsupported GenerationType: " + primaryKey.getGenerationType());
             }
@@ -159,79 +179,121 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
             TableMetadata<T> metadata,
             Function<T, T> transformer,
             Collection<T> appendedEntities) {
-        try {
-            Path path = descriptor.getPath();
-            boolean hasHeader = descriptor.hasHeader();
-            List<T> entities = reader.findAll(descriptor, metadata);
-
-            List<Row> newRows = new ArrayList<>();
-            int affected = 0;
-
-            for (T entity : entities) {
-                T transformed = transformer.apply(entity);
-
-                if (transformed == null) {
-                    affected++; // deleted
-                    continue;
-                }
-
-                if (!transformed.equals(entity)) {
-                    affected++; // updated
-                }
-
-                newRows.add(mapper.mapToRow(transformed, metadata));
-            }
-
-            if (appendedEntities != null) {
-                for (T entity : appendedEntities) {
-                    newRows.add(mapper.mapToRow(entity, metadata));
-                    affected++;
-                }
-            }
-
-            Path tempFile = Files.createTempFile(path.getParent(), "temp-", ".csv");
-            CSVFormat format = CSVFormat.DEFAULT
-                    .builder()
-                    .setDelimiter(descriptor.getDelimiter())
-                    .build();
-
-            try (BufferedWriter writer = Files.newBufferedWriter(tempFile);
-                    CSVPrinter printer = new CSVPrinter(writer, format)) {
-
-                if (hasHeader) {
-                    printer.printRecord(metadata.getColumns().values().stream()
-                            .map(ColumnMetadata::getColumnName)
-                            .toList());
-                }
-
-                for (Row row : newRows) {
-                    printer.printRecord(rowToCsvValues(row, metadata));
-                }
-            }
-
-            Files.move(tempFile, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-
-            return affected;
-
-        } catch (IOException e) {
-            throw new RuntimeException("Failed to rewrite CSV file atomically: " + descriptor.getPath(), e);
-        }
+        return FileLocks.withLock(
+                descriptor.getPath(), () -> rewriteCsv(descriptor, metadata, transformer, appendedEntities));
     }
 
-    private <T> List<Object> rowToCsvValues(Row row, TableMetadata<T> metadata) {
-        List<Object> values = new ArrayList<>();
+    private <T> int rewriteCsv(
+            CsvFileDescriptor descriptor,
+            TableMetadata<T> metadata,
+            Function<T, T> transformer,
+            Collection<T> appendedEntities) {
+        Path path = descriptor.getPath();
+        CsvContent content = reader.read(descriptor, metadata);
+
+        // Keep the file's own column order and its unknown columns; new entity columns go to the end
+        List<String> header = new ArrayList<>(content.header());
+        Map<String, Integer> positions = new HashMap<>(content.positions());
+        if (descriptor.hasHeader()) {
+            for (ColumnMetadata column : metadata.getColumns().values()) {
+                if (!positions.containsKey(column.getColumnName())) {
+                    positions.put(column.getColumnName(), header.size());
+                    header.add(column.getColumnName());
+                }
+            }
+        }
+        int width = descriptor.hasHeader() ? header.size() : positions.size();
+
+        List<List<Object>> lines = new ArrayList<>();
+        int affected = 0;
+
+        for (CSVRecord record : content.records()) {
+            T entity = reader.toEntity(record, metadata, content.positions());
+            T transformed = transformer.apply(entity);
+
+            if (transformed == null) {
+                affected++; // deleted
+                continue;
+            }
+
+            if (!transformed.equals(entity)) {
+                affected++; // updated
+            }
+
+            lines.add(toLine(mapper.mapToRow(transformed, metadata), metadata, positions, width, record));
+        }
+
+        if (appendedEntities != null) {
+            for (T entity : appendedEntities) {
+                lines.add(toLine(mapper.mapToRow(entity, metadata), metadata, positions, width, null));
+                affected++;
+            }
+        }
+
+        write(descriptor, path, header, lines);
+        return affected;
+    }
+
+    private <T> List<Object> toLine(
+            Row row, TableMetadata<T> metadata, Map<String, Integer> positions, int width, CSVRecord original) {
+        List<Object> line = new ArrayList<>();
+        if (original != null) {
+            original.forEach(line::add);
+        }
+        while (line.size() < width) {
+            line.add(null);
+        }
+
         for (ColumnMetadata column : metadata.getColumns().values()) {
-            Object val = row.get(column.getColumnName());
-            values.add(val);
+            line.set(positions.get(column.getColumnName()), row.get(column.getColumnName()));
         }
-        return values;
+        return line;
     }
 
-    private <T> Object getCurrentId(CsvFileDescriptor descriptor, TableMetadata<T> metadata) {
+    private void write(CsvFileDescriptor descriptor, Path path, List<String> header, List<List<Object>> lines) {
+        CSVFormat format = CSVFormat.DEFAULT
+                .builder()
+                .setDelimiter(descriptor.getDelimiter())
+                .build();
+
+        try {
+            Path tempFile = Files.createTempFile(path.getParent(), "temp-", ".csv");
+            try {
+                try (BufferedWriter writer = Files.newBufferedWriter(tempFile);
+                        CSVPrinter printer = new CSVPrinter(writer, format)) {
+
+                    if (descriptor.hasHeader()) {
+                        printer.printRecord(header);
+                    }
+
+                    for (List<Object> line : lines) {
+                        printer.printRecord(line);
+                    }
+                }
+
+                Files.move(tempFile, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } finally {
+                // Already gone after a successful move
+                Files.deleteIfExists(tempFile);
+            }
+        } catch (IOException e) {
+            throw new RuntimeException("Failed to rewrite CSV file atomically: " + path, e);
+        }
+    }
+
+    private <T> Set<Object> getExistingIds(CsvFileDescriptor descriptor, TableMetadata<T> metadata) {
+        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+        return reader.findAll(descriptor, metadata).stream()
+                .map(primaryKey::getValue)
+                .collect(Collectors.toCollection(HashSet::new));
+    }
+
+    private <T> long getCurrentId(CsvFileDescriptor descriptor, TableMetadata<T> metadata) {
         ColumnMetadata primaryKey = requirePrimaryKey(metadata);
         return reader.findAll(descriptor, metadata).stream()
                 .filter(Objects::nonNull)
                 .map(primaryKey::getValue)
+                .filter(Objects::nonNull)
                 .mapToLong(value -> ((Number) value).longValue())
                 .max()
                 .orElse(0L);

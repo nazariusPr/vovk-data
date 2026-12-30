@@ -1,7 +1,11 @@
 package org.nazarius.VovkDataCore.engine.scanner;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.nazarius.VovkDataCore.annotations.Column;
 import org.nazarius.VovkDataCore.annotations.Entity;
@@ -44,11 +48,27 @@ public class DefaultEntityScanner implements EntityScanner {
         return clazz.getSimpleName();
     }
 
-    // TO DO : enhance with scanning of parent's fields
+    // Inherited fields come first; a subclass field replaces a parent field with the same name
+    private static List<Field> getFields(Class<?> clazz) {
+        List<Field> fields = new ArrayList<>();
+
+        // JDK parents are skipped: their internals are not data and are closed to reflection
+        for (Class<?> type = clazz; type != null && !type.getName().startsWith("java."); type = type.getSuperclass()) {
+            fields.addAll(0, Arrays.asList(type.getDeclaredFields()));
+        }
+
+        return fields;
+    }
+
     private static Map<String, ColumnMetadata> getColumns(Class<?> clazz) {
         Map<String, ColumnMetadata> columns = new LinkedHashMap<>();
 
-        for (Field field : clazz.getDeclaredFields()) {
+        for (Field field : getFields(clazz)) {
+            int modifiers = field.getModifiers();
+            if (Modifier.isStatic(modifiers) || Modifier.isTransient(modifiers) || field.isSynthetic()) {
+                continue;
+            }
+
             field.setAccessible(true);
             boolean nullable = true;
             boolean unique = false;

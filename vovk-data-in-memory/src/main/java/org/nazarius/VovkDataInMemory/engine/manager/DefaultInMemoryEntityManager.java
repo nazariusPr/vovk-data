@@ -2,12 +2,12 @@ package org.nazarius.VovkDataInMemory.engine.manager;
 
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Predicate;
 import org.nazarius.VovkDataCore.api.DataStore;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.EntityScanner;
 import org.nazarius.VovkDataCore.api.EntityValidator;
+import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.dsl.AbstractQuery;
 import org.nazarius.VovkDataCore.dsl.DataStoreQuery;
 import org.nazarius.VovkDataCore.engine.cache.L1CacheManager;
@@ -24,7 +24,6 @@ import org.nazarius.VovkDataInMemory.api.Storage;
 import org.nazarius.VovkDataInMemory.engine.persister.DefaultInMemoryEntityPersister;
 import org.nazarius.VovkDataInMemory.engine.reader.DefaultInMemoryEntityReader;
 
-// TO DO : enhance usage of L1 cache
 public class DefaultInMemoryEntityManager extends L1CacheManager implements InMemoryEntityManager {
 
     private final InMemoryEntityReader reader;
@@ -32,8 +31,6 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
     private final EntityScanner scanner;
     private final EntityMapper mapper;
     private final Storage storage;
-
-    private final Map<Class<?>, Map<Object, Object>> l1Cache = new ConcurrentHashMap<>();
 
     public DefaultInMemoryEntityManager(Storage storage) {
         EntityValidator validator = new DefaultEntityValidator();
@@ -63,7 +60,11 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
         int result = persister.update(storage, metadata, entity);
 
         Object id = metadata.getPrimaryKey().getValue(entity);
-        cachePut(id, entity, clazz);
+        if (result > 0) {
+            cachePut(id, entity, clazz);
+        } else {
+            cacheEvict(id, clazz);
+        }
 
         return result;
     }
@@ -199,6 +200,26 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
         cacheClear(clazz);
 
         return true;
+    }
+
+    @Override
+    public <T> int deleteWhere(Predicate<T> predicate, Class<T> clazz) {
+        TableMetadata<T> metadata = scanner.scan(clazz);
+        List<Object> ids = reader.find(storage, metadata, predicate).stream()
+                .map(metadata.getPrimaryKey()::getValue)
+                .toList();
+
+        return deleteByIds(ids, clazz);
+    }
+
+    @Override
+    public <T> Row fetchRow(Predicate<T> predicate, Class<T> clazz) {
+        TableMetadata<T> metadata = scanner.scan(clazz);
+        // Mapped back from the entity, so that changing the result does not change the stored row
+        return reader.find(storage, metadata, predicate).stream()
+                .findFirst()
+                .map(entity -> mapper.mapToRow(entity, metadata))
+                .orElse(null);
     }
 
     public Storage getStorage() {

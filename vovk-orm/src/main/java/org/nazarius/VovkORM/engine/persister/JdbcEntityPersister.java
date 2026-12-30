@@ -1,13 +1,20 @@
 package org.nazarius.VovkORM.engine.persister;
 
+import static org.nazarius.VovkDataCore.utils.GeneralUtils.convertValue;
 import static org.nazarius.VovkDataCore.utils.GeneralUtils.isValidUUID;
 import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKey;
 import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKeyValue;
+import static org.nazarius.VovkDataCore.utils.MetadataUtils.setPrimaryKeyValue;
 import static org.nazarius.VovkORM.sql.common.Where.column;
+import static org.nazarius.VovkORM.utils.JdbcUtils.bind;
 import static org.nazarius.VovkORM.utils.JdbcUtils.withStatement;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,10 +25,12 @@ import org.nazarius.VovkDataCore.engine.mapper.DataRow;
 import org.nazarius.VovkDataCore.enums.GenerationType;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
+import org.nazarius.VovkORM.api.DataAccessException;
 import org.nazarius.VovkORM.api.SqlEntityPersister;
 import org.nazarius.VovkORM.sql.builder.Delete;
 import org.nazarius.VovkORM.sql.builder.Insert;
 import org.nazarius.VovkORM.sql.builder.SQLBuilder;
+import org.nazarius.VovkORM.sql.builder.SqlStatement;
 import org.nazarius.VovkORM.sql.builder.Update;
 import org.nazarius.VovkORM.sql.common.Where;
 import org.nazarius.VovkORM.sql.dialect.Dialect;
@@ -90,7 +99,7 @@ public class JdbcEntityPersister implements SqlEntityPersister {
             try {
                 return stmt.executeUpdate();
             } catch (SQLException e) {
-                throw new RuntimeException("Failed to execute delete SQL", e);
+                throw new DataAccessException("Failed to execute delete SQL", e);
             }
         });
     }
@@ -146,8 +155,64 @@ public class JdbcEntityPersister implements SqlEntityPersister {
             validator.validateOrThrow(entity, metadata);
         }
 
+        ColumnMetadata primaryKey = metadata.getPrimaryKey();
+        if (primaryKey != null && primaryKey.getGenerationType() == GenerationType.AUTO) {
+            return insertReturningKeys(connection, metadata, primaryKey, entities);
+        }
+
         Insert insert = buildInsertStatement(entities, metadata);
         return executePersistAction(connection, metadata.getTableName(), insert);
+    }
+
+    // One row per statement: drivers do not reliably report every key of a multi-row insert
+    private <T> int insertReturningKeys(
+            Connection connection, TableMetadata<T> metadata, ColumnMetadata primaryKey, Collection<T> entities) {
+        final String keyColumn = primaryKey.getColumnName();
+        List<Object> keys = new ArrayList<>(entities.size());
+        int affected = 0;
+
+        for (T entity : entities) {
+            SqlStatement insert =
+                    buildInsertStatement(List.of(entity), metadata).toStatement(dialect);
+
+            try (PreparedStatement stmt = dialect.prepareReturningKey(connection, insert.sql(), keyColumn)) {
+                bind(stmt, insert.parameters(), dialect);
+                affected += stmt.executeUpdate();
+                keys.add(readGeneratedKey(stmt, keyColumn));
+            } catch (SQLException e) {
+                throw new DataAccessException("Failed to insert into table: " + metadata.getTableName(), e);
+            }
+        }
+
+        // Entities are touched only once every row has been inserted
+        int index = 0;
+        for (T entity : entities) {
+            Object key = keys.get(index++);
+            if (key != null) {
+                setPrimaryKeyValue(
+                        metadata,
+                        entity,
+                        convertValue(key, primaryKey.getField().getType()));
+            }
+        }
+
+        return affected;
+    }
+
+    private Object readGeneratedKey(PreparedStatement stmt, String keyColumn) throws SQLException {
+        try (ResultSet keys = stmt.getGeneratedKeys()) {
+            if (!keys.next()) {
+                return null;
+            }
+
+            ResultSetMetaData meta = keys.getMetaData();
+            for (int i = 1; i <= meta.getColumnCount(); i++) {
+                if (meta.getColumnLabel(i).equalsIgnoreCase(keyColumn)) {
+                    return keys.getObject(i);
+                }
+            }
+            return meta.getColumnCount() == 1 ? keys.getObject(1) : null;
+        }
     }
 
     private <T> Update buildUpdateStatement(T entity, TableMetadata<T> metadata, Where where) {
@@ -200,8 +265,11 @@ public class JdbcEntityPersister implements SqlEntityPersister {
                 Object value = columnMetadata.getValue(entity);
 
                 if (columnMetadata.isPrimaryKey()) {
-                    if (pkGeneration == GenerationType.UUID && !isValidUUID(value)) {
-                        value = UUID.randomUUID().toString();
+                    if (pkGeneration == GenerationType.UUID && !(value instanceof UUID) && !isValidUUID(value)) {
+                        value = convertValue(
+                                UUID.randomUUID().toString(),
+                                columnMetadata.getField().getType());
+                        setPrimaryKeyValue(metadata, entity, value);
                     }
 
                     id = value;
@@ -221,7 +289,7 @@ public class JdbcEntityPersister implements SqlEntityPersister {
             try {
                 return stmt.executeUpdate();
             } catch (SQLException e) {
-                throw new RuntimeException("Failed to execute persist action on table: " + tableName, e);
+                throw new DataAccessException("Failed to execute persist action on table: " + tableName, e);
             }
         });
     }

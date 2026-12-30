@@ -57,12 +57,24 @@ public class Insert implements SQLBuilder {
 
     @Override
     public String toSQL(Dialect dialect) {
+        requireComplete();
+        return dialect.getInsert(this);
+    }
+
+    @Override
+    public SqlStatement toStatement(Dialect dialect) {
+        requireComplete();
+        List<Object> parameters = new ArrayList<>();
+        String sql = dialect.getInsert(this, SqlStatement.placeholders(parameters));
+        return new SqlStatement(sql, parameters);
+    }
+
+    private void requireComplete() {
         if (table == null || table.isBlank()) {
             throw new IllegalStateException("Table name must be specified for INSERT");
         }
         if (rows.isEmpty()) {
             throw new IllegalStateException("At least one row must be provided for INSERT");
         }
-        return dialect.getInsert(this);
     }
 }

@@ -1,9 +1,9 @@
 package org.nazarius.VovkDataCore.dsl;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.function.Predicate;
@@ -108,9 +108,20 @@ class ConditionEvaluatorTest {
     }
 
     @Test
-    void compareNullValuesThrows() {
-        Predicate<Row> predicate = ConditionEvaluator.toPredicate(new SimpleCondition("age", Operator.GT, 18));
+    void onlyNullChecksMatchNull() {
+        for (Operator operator : List.of(
+                Operator.EQ, Operator.NE, Operator.GT, Operator.GTE, Operator.LT, Operator.LTE, Operator.LIKE)) {
+            assertFalse(matches(operator, "1", row("age", null)), operator + " on a null field");
+            assertFalse(matches(operator, null, row("age", 1)), operator + " with a null value");
+            assertFalse(matches(operator, null, row("age", null)), operator + " with both null");
+        }
 
-        assertThrows(IllegalArgumentException.class, () -> predicate.test(row("age", null)));
+        assertFalse(matches(Operator.IN, Arrays.asList(1, null), row("age", null)));
+        assertTrue(matches(Operator.IN, Arrays.asList(null, 1), row("age", 1)));
+    }
+
+    private static boolean matches(Operator operator, Object value, Row row) {
+        return ConditionEvaluator.toPredicate(new SimpleCondition("age", operator, value))
+                .test(row);
     }
 }

@@ -1,6 +1,5 @@
 package org.nazarius.VovkDataCore.dsl;
 
-import java.util.Comparator;
 import java.util.List;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
@@ -11,7 +10,6 @@ import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.utils.Page;
 import org.nazarius.VovkDataCore.utils.Pageable;
-import org.nazarius.VovkDataCore.utils.SortDirection;
 
 public class DataStoreQuery<T> extends AbstractQuery<T> {
     private final EntityManager manager;
@@ -33,7 +31,7 @@ public class DataStoreQuery<T> extends AbstractQuery<T> {
         Stream<Row> stream = rows.stream().filter(predicate);
 
         if (!getSorts().isEmpty()) {
-            stream = stream.sorted(buildRowComparator());
+            stream = stream.sorted(RowPaging.comparator(getSorts()));
         }
 
         if (getOffset() != null) {
@@ -74,24 +72,10 @@ public class DataStoreQuery<T> extends AbstractQuery<T> {
 
     @Override
     public Page<T> page(Pageable pageable) {
-        // TO DO
-        return null;
-    }
+        Predicate<Row> predicate = ConditionEvaluator.toPredicate(getCondition());
+        List<Row> matching =
+                manager.fetchStore(clazz).rows().stream().filter(predicate).toList();
 
-    private Comparator<Row> buildRowComparator() {
-        Comparator<Row> comparator = null;
-
-        for (Sort sort : getSorts()) {
-            Comparator<Row> c = Comparator.comparing(
-                    row -> (Comparable) row.get(sort.getField()), Comparator.nullsLast(Comparator.naturalOrder()));
-
-            if (sort.getDirection() == SortDirection.DESC) {
-                c = c.reversed();
-            }
-
-            comparator = (comparator == null) ? c : comparator.thenComparing(c);
-        }
-
-        return comparator;
+        return RowPaging.page(matching, pageable, getSorts(), metadata, mapper);
     }
 }

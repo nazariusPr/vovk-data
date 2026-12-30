@@ -4,7 +4,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import org.junit.jupiter.api.Test;
+import org.nazarius.VovkDataCore.annotations.PrimaryKey;
 import org.nazarius.VovkDataCore.fixtures.TestUser;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
@@ -24,6 +26,25 @@ class DefaultEntityScannerTest {
         assertEquals("user_name", nameColumn.getColumnName());
         assertNotNull(nameColumn.getValidationMetadata());
         assertTrue(nameColumn.getValidationMetadata().isNotNull());
+    }
+
+    static class Base {
+        @PrimaryKey
+        private Long id;
+
+        private transient String scratch;
+    }
+
+    static class Child extends Base {
+        private String name;
+    }
+
+    @Test
+    void scansInheritedFieldsParentFirst() {
+        TableMetadata<Child> metadata = DefaultEntityScanner.scanStatic(Child.class);
+
+        assertEquals(List.of("id", "name"), List.copyOf(metadata.getColumns().keySet()));
+        assertEquals("id", metadata.getPrimaryKey().getField().getName());
     }
 
     @Test

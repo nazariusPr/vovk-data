@@ -1,5 +1,8 @@
 package org.nazarius.VovkORM.sql.builder;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Function;
 import org.nazarius.VovkORM.sql.common.Where;
 import org.nazarius.VovkORM.sql.dialect.Dialect;
 
@@ -29,6 +32,17 @@ public class Delete implements SQLBuilder {
 
     @Override
     public String toSQL(Dialect dialect) {
+        return render(dialect::getLiteral);
+    }
+
+    @Override
+    public SqlStatement toStatement(Dialect dialect) {
+        List<Object> parameters = new ArrayList<>();
+        String sql = render(SqlStatement.placeholders(parameters));
+        return new SqlStatement(sql, parameters);
+    }
+
+    private String render(Function<Object, String> values) {
         if (table == null || table.isBlank()) {
             throw new IllegalStateException("Table name must be specified for DELETE");
         }
@@ -37,7 +51,7 @@ public class Delete implements SQLBuilder {
         sb.append(table);
 
         if (where != null) {
-            sb.append(" ").append(where.build());
+            sb.append(" ").append(where.render(values));
         }
 
         return sb.toString();

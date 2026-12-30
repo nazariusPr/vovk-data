@@ -2,7 +2,7 @@ val apacheCommonsCsvVersion = "1.10.0"
 val jacksonVersion = "2.17.1"
 
 dependencies {
-    implementation(project(":vovk-data-core"))
+    api(project(":vovk-data-core"))
 
     // CSV
     implementation("org.apache.commons:commons-csv:$apacheCommonsCsvVersion")

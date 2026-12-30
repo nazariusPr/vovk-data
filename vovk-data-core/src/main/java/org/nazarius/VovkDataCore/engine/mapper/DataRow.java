@@ -20,7 +20,13 @@ public class DataRow implements Row {
 
     @Override
     public Object get(String columnName) {
-        return values.get(columnName);
+        String key = findKey(columnName);
+        return key == null ? null : values.get(key);
+    }
+
+    @Override
+    public boolean contains(String column) {
+        return findKey(column) != null;
     }
 
     @Override
@@ -39,5 +45,18 @@ public class DataRow implements Row {
     @Override
     public LinkedHashMap<String, Object> values() {
         return values;
+    }
+
+    // Exact match wins; otherwise fall back to a case-insensitive match
+    private String findKey(String columnName) {
+        if (values.containsKey(columnName)) {
+            return columnName;
+        }
+        for (String key : values.keySet()) {
+            if (key.equalsIgnoreCase(columnName)) {
+                return key;
+            }
+        }
+        return null;
     }
 }

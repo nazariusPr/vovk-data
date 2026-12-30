@@ -23,10 +23,9 @@ public class InMemoryTable implements Table {
 
     @Override
     public int insert(Object id, Row row) {
-        if (storage.containsKey(id)) {
+        if (storage.putIfAbsent(id, row) != null) {
             throw new IllegalStateException("Duplicate id: " + id);
         }
-        storage.put(id, row);
         return 1;
     }
 
@@ -41,11 +40,8 @@ public class InMemoryTable implements Table {
 
     @Override
     public int update(Object id, Row row) {
-        if (!storage.containsKey(id)) {
-            return 0;
-        }
-        storage.put(id, row);
-        return 1;
+        // Atomic, so a concurrent delete cannot be undone by this update
+        return storage.replace(id, row) != null ? 1 : 0;
     }
 
     @Override

@@ -87,21 +87,30 @@ public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
 
         Table table = requireTable(storage, metadata);
 
+        // ID generation and insertion must not interleave, or two saves get the same ID
+        synchronized (table) {
+            return insertInto(table, metadata, entities);
+        }
+    }
+
+    private <T> int insertInto(Table table, TableMetadata<T> metadata, Collection<T> entities) {
         int count = 0;
-        long currentId = (Long) getCurrentId(table);
+        ColumnMetadata primaryKey = metadata.getPrimaryKey();
+        // Only AUTO keys are numeric sequences; UUID and manual keys must not be read as numbers
+        long currentId = primaryKey.getGenerationType() == GenerationType.AUTO ? getCurrentId(table) : 0L;
 
         for (T entity : entities) {
             validator.validateOrThrow(entity, metadata);
 
             Object id;
-            ColumnMetadata primaryKey = metadata.getPrimaryKey();
             switch (primaryKey.getGenerationType()) {
                 case MANUAL -> id = requirePrimaryKeyValue(metadata, entity);
                 case AUTO -> {
                     currentId++;
                     id = convertValue(currentId, primaryKey.getField().getType());
                 }
-                case UUID -> id = UUID.randomUUID().toString();
+                case UUID -> id = convertValue(
+                        UUID.randomUUID().toString(), primaryKey.getField().getType());
                 default -> throw new IllegalStateException(
                         "Unsupported GenerationType: " + primaryKey.getGenerationType());
             }
@@ -117,7 +126,7 @@ public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
         return count;
     }
 
-    private Object getCurrentId(Table table) {
+    private long getCurrentId(Table table) {
         return table.findAllIds().stream()
                 .filter(Objects::nonNull)
                 .mapToLong(value -> ((Number) value).longValue())

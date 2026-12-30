@@ -112,7 +112,11 @@ public class JsonEntityManager extends L1CacheManager implements FileEntityManag
         int result = persister.update(descriptor, metadata, entity);
 
         Object id = metadata.getPrimaryKey().getValue(entity);
-        cachePut(id, entity, clazz);
+        if (result > 0) {
+            cachePut(id, entity, clazz);
+        } else {
+            cacheEvict(id, clazz);
+        }
 
         return result;
     }
@@ -206,6 +210,8 @@ public class JsonEntityManager extends L1CacheManager implements FileEntityManag
     @Override
     public <T> boolean unregister(Class<T> clazz) {
         JsonFileDescriptor removed = registeredFiles.remove(clazz);
+        // Entities cached from the old file must not be served for the next one
+        cacheClear(clazz);
         return removed != null;
     }
 

@@ -112,7 +112,11 @@ public class XmlEntityManager extends L1CacheManager implements FileEntityManage
         int result = persister.update(descriptor, metadata, entity);
 
         Object id = metadata.getPrimaryKey().getValue(entity);
-        cachePut(id, entity, clazz);
+        if (result > 0) {
+            cachePut(id, entity, clazz);
+        } else {
+            cacheEvict(id, clazz);
+        }
 
         return result;
     }
@@ -206,6 +210,8 @@ public class XmlEntityManager extends L1CacheManager implements FileEntityManage
     @Override
     public <T> boolean unregister(Class<T> clazz) {
         XmlFileDescriptor removed = registeredFiles.remove(clazz);
+        // Entities cached from the old file must not be served for the next one
+        cacheClear(clazz);
         return removed != null;
     }
 

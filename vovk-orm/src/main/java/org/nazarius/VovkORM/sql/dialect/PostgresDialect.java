@@ -1,8 +1,15 @@
 package org.nazarius.VovkORM.sql.dialect;
 
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.sql.Types;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.function.Function;
 import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkORM.sql.builder.Insert;
 
@@ -45,7 +52,7 @@ public class PostgresDialect implements Dialect {
     }
 
     @Override
-    public String getInsert(Insert insert) {
+    public String getInsert(Insert insert, Function<Object, String> values) {
         List<Row> rows = insert.getRows();
         Row firstRow = rows.getFirst();
 
@@ -70,11 +77,29 @@ public class PostgresDialect implements Dialect {
                     sql.append(", ");
                 }
                 firstVal = false;
-                sql.append(getLiteral(value));
+                sql.append(values.apply(value));
             }
             sql.append(")");
         }
 
         return sql.toString();
+    }
+
+    @Override
+    public void bind(PreparedStatement statement, int index, Object value) throws SQLException {
+        // Send text untyped so the server infers uuid, enum, jsonb etc. from the column, as it does for literals
+        if (value instanceof String || value instanceof Enum<?> || value instanceof UUID) {
+            String text = value instanceof Enum<?> e ? e.name() : value.toString();
+            statement.setObject(index, text, Types.OTHER);
+            return;
+        }
+        Dialect.super.bind(statement, index, value);
+    }
+
+    @Override
+    public PreparedStatement prepareReturningKey(Connection connection, String sql, String keyColumn)
+            throws SQLException {
+        // Naming the column would make the driver quote it, which breaks on mixed-case names
+        return connection.prepareStatement(sql, Statement.RETURN_GENERATED_KEYS);
     }
 }

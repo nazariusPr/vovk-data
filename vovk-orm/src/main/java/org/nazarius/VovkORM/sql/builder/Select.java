@@ -1,8 +1,11 @@
 package org.nazarius.VovkORM.sql.builder;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.nazarius.VovkDataCore.utils.SortField;
 import org.nazarius.VovkORM.sql.common.Column;
@@ -89,6 +92,17 @@ public class Select implements SQLBuilder {
 
     @Override
     public String toSQL(Dialect dialect) {
+        return render(dialect, dialect::getLiteral);
+    }
+
+    @Override
+    public SqlStatement toStatement(Dialect dialect) {
+        List<Object> parameters = new ArrayList<>();
+        String sql = render(dialect, SqlStatement.placeholders(parameters));
+        return new SqlStatement(sql, parameters);
+    }
+
+    private String render(Dialect dialect, Function<Object, String> values) {
         if (table == null || table.isBlank()) {
             throw new IllegalStateException("Table name must be specified for SELECT");
         }
@@ -114,7 +128,7 @@ public class Select implements SQLBuilder {
         }
 
         if (where != null) {
-            query.append(" ").append(where.build());
+            query.append(" ").append(where.render(values));
         }
 
         if (!orderBy.isEmpty()) {

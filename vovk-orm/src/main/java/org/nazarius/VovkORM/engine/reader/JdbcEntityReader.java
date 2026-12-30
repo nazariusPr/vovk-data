@@ -6,6 +6,7 @@ import static org.nazarius.VovkORM.sql.common.Where.column;
 import static org.nazarius.VovkORM.utils.JdbcUtils.withStatement;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
@@ -21,8 +22,11 @@ import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.utils.Page;
 import org.nazarius.VovkDataCore.utils.Pageable;
+import org.nazarius.VovkDataCore.utils.SortDirection;
 import org.nazarius.VovkDataCore.utils.SortField;
+import org.nazarius.VovkORM.api.DataAccessException;
 import org.nazarius.VovkORM.api.SqlEntityReader;
+import org.nazarius.VovkORM.dsl.DslTranslator;
 import org.nazarius.VovkORM.sql.builder.Select;
 import org.nazarius.VovkORM.sql.common.Column;
 import org.nazarius.VovkORM.sql.common.Where;
@@ -77,7 +81,7 @@ public class JdbcEntityReader implements SqlEntityReader {
 
                 return entity;
             } catch (SQLException e) {
-                throw new RuntimeException(e);
+                throw new DataAccessException("Failed to read from table: " + TABLE, e);
             }
         });
     }
@@ -122,7 +126,7 @@ public class JdbcEntityReader implements SqlEntityReader {
             sql.where(where);
         }
 
-        sql = getPaginatedSelect(sql, pageable);
+        sql = getPaginatedSelect(sql, pageable, metadata);
 
         List<T> elems = executeSelect(connection, metadata, sql);
 
@@ -138,7 +142,7 @@ public class JdbcEntityReader implements SqlEntityReader {
                 }
                 return null;
             } catch (SQLException e) {
-                throw new RuntimeException("Failed to fetch row from table: " + select.getTable(), e);
+                throw new DataAccessException("Failed to fetch row from table: " + select.getTable(), e);
             }
         });
     }
@@ -162,7 +166,7 @@ public class JdbcEntityReader implements SqlEntityReader {
                 }
                 return new ListDataStore(rows);
             } catch (SQLException e) {
-                throw new RuntimeException("Failed to fetch data store from table: " + select.getTable(), e);
+                throw new DataAccessException("Failed to fetch data store from table: " + select.getTable(), e);
             }
         });
     }
@@ -192,7 +196,7 @@ public class JdbcEntityReader implements SqlEntityReader {
             return new DataRow(id, values);
 
         } catch (SQLException e) {
-            throw new RuntimeException("Failed to read row from ResultSet", e);
+            throw new DataAccessException("Failed to read row from ResultSet", e);
         }
     }
 
@@ -202,7 +206,7 @@ public class JdbcEntityReader implements SqlEntityReader {
                 .toArray(String[]::new);
     }
 
-    private Select getPaginatedSelect(Select select, Pageable pageable) {
+    private Select getPaginatedSelect(Select select, Pageable pageable, TableMetadata<?> metadata) {
         if (pageable == null) {
             return select;
         }
@@ -213,7 +217,12 @@ public class JdbcEntityReader implements SqlEntityReader {
         select = select.limit(LIMIT).offset(OFFSET);
 
         if (pageable.getSort() != null && !pageable.getSort().isEmpty()) {
-            SortField[] ORDER_BY = pageable.getSort().toArray(new SortField[0]);
+            // ORDER BY cannot be parameterized, so only known column names may reach the SQL
+            SortField[] ORDER_BY = pageable.getSort().stream()
+                    .map(sort -> new SortField(
+                            DslTranslator.resolveColumn(sort.getField(), metadata),
+                            sort.getDirection() == null ? SortDirection.ASC : sort.getDirection()))
+                    .toArray(SortField[]::new);
             select = select.orderBy(ORDER_BY);
         }
 
@@ -235,29 +244,30 @@ public class JdbcEntityReader implements SqlEntityReader {
                 rs.next();
                 return rs.getLong(1);
             } catch (SQLException e) {
-                throw new RuntimeException("Failed to count rows", e);
+                throw new DataAccessException("Failed to count rows", e);
             }
         });
     }
 
     private <T> List<T> executeSelect(Connection connection, TableMetadata<T> metadata, String sql) {
-        return withStatement(connection, sql, stmt -> {
-            try (ResultSet rs = stmt.executeQuery()) {
-                List<T> results = new ArrayList<>();
-                while (rs.next()) {
-                    Row row = toRow(rs, metadata);
-                    T entity = mapper.mapToEntity(row, metadata);
-                    results.add(entity);
-                }
-                return results;
-            } catch (SQLException e) {
-                throw new RuntimeException("Failed to read entities from table: " + metadata.getTableName(), e);
-            }
-        });
+        return withStatement(connection, sql, stmt -> readEntities(stmt, metadata));
     }
 
     private <T> List<T> executeSelect(Connection connection, TableMetadata<T> metadata, Select select) {
-        String sql = select.toSQL(dialect);
-        return executeSelect(connection, metadata, sql);
+        return withStatement(connection, select, dialect, stmt -> readEntities(stmt, metadata));
+    }
+
+    private <T> List<T> readEntities(PreparedStatement stmt, TableMetadata<T> metadata) {
+        try (ResultSet rs = stmt.executeQuery()) {
+            List<T> results = new ArrayList<>();
+            while (rs.next()) {
+                Row row = toRow(rs, metadata);
+                T entity = mapper.mapToEntity(row, metadata);
+                results.add(entity);
+            }
+            return results;
+        } catch (SQLException e) {
+            throw new DataAccessException("Failed to read entities from table: " + metadata.getTableName(), e);
+        }
     }
 }
