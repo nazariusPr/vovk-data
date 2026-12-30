@@ -35,10 +35,8 @@ public final class RowPaging {
         long totalElems = rows.size();
         long totalPages = (totalElems + size - 1) / size;
 
-        List<T> elems = stream.skip(pageable.getPage() * size)
-                .limit(size)
-                .map(row -> mapper.mapToEntity(row, metadata))
-                .toList();
+        List<Row> pageRows = stream.skip(pageable.getPage() * size).limit(size).toList();
+        List<T> elems = mapper.mapToEntities(pageRows, metadata);
 
         return new Page<>(elems, pageable.getPage(), totalElems, totalPages);
     }

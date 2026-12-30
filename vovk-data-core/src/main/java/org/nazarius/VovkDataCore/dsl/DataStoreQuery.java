@@ -42,7 +42,7 @@ public class DataStoreQuery<T> extends AbstractQuery<T> {
             stream = stream.limit(getLimit());
         }
 
-        return stream.map(row -> mapper.mapToEntity(row, metadata)).toList();
+        return mapper.mapToEntities(stream.toList(), metadata);
     }
 
     @Override

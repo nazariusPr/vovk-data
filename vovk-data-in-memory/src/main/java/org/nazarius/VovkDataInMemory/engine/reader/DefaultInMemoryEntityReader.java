@@ -2,8 +2,6 @@ package org.nazarius.VovkDataInMemory.engine.reader;
 
 import static org.nazarius.VovkDataInMemory.utils.InMemoryUtils.requireTable;
 
-import java.util.ArrayList;
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Predicate;
@@ -27,14 +25,7 @@ public class DefaultInMemoryEntityReader implements InMemoryEntityReader {
 
     @Override
     public <T> List<T> findAll(Storage storage, TableMetadata<T> metadata) {
-        Table table = requireTable(storage, metadata);
-        Collection<Row> rows = table.findAll();
-
-        List<T> result = new ArrayList<>(rows.size());
-        for (Row row : rows) {
-            result.add(mapper.mapToEntity(row, metadata));
-        }
-        return result;
+        return mapper.mapToEntities(fetchStore(storage, metadata).rows(), metadata);
     }
 
     @Override
@@ -53,25 +44,22 @@ public class DefaultInMemoryEntityReader implements InMemoryEntityReader {
 
     @Override
     public <T> List<T> find(Storage storage, TableMetadata<T> metadata, Predicate<T> predicate) {
-        Table table = requireTable(storage, metadata);
-        Collection<Row> rows = table.findAll();
-
-        List<T> result = new ArrayList<>();
-        for (Row row : rows) {
-            T entity = mapper.mapToEntity(row, metadata);
-            if (predicate.test(entity)) {
-                result.add(entity);
-            }
-        }
-        return result;
+        List<T> entities = findAll(storage, metadata);
+        entities.removeIf(predicate.negate());
+        return entities;
     }
 
     @Override
     public <T> Row fetchRow(Storage storage, TableMetadata<T> metadata, Predicate<T> predicate) {
-        Table table = requireTable(storage, metadata);
+        List<Row> rows = fetchStore(storage, metadata).rows();
+        List<T> entities = mapper.mapToEntities(rows, metadata);
 
-        return table.findFirst(row -> predicate.test(mapper.mapToEntity(row, metadata)))
-                .orElse(null);
+        for (int i = 0; i < rows.size(); i++) {
+            if (predicate.test(entities.get(i))) {
+                return rows.get(i);
+            }
+        }
+        return null;
     }
 
     @Override

@@ -18,7 +18,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import org.apache.commons.csv.CSVFormat;
@@ -33,6 +32,7 @@ import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.utils.MetadataUtils;
 import org.nazarius.VovkDataFiles.api.FileEntityPersister;
 import org.nazarius.VovkDataFiles.api.FileLocks;
+import org.nazarius.VovkDataFiles.api.RowChange;
 
 public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor> {
     private final EntityValidator validator;
@@ -47,7 +47,7 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
 
     @Override
     public <T> int deleteById(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Object id) {
-        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+        requirePrimaryKey(metadata);
 
         if (id == null) {
             throw new IllegalStateException(String.format(
@@ -55,10 +55,7 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
                     metadata.getClazz().getSimpleName()));
         }
 
-        return rewriteWithDelete(descriptor, metadata, entity -> {
-            Object pkValue = primaryKey.getValue(entity);
-            return pkValue != null && pkValue.equals(id);
-        });
+        return rewrite(descriptor, metadata, RowChange.delete(row -> id.equals(row.getId())));
     }
 
     @Override
@@ -67,12 +64,12 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
             return 0;
         }
 
-        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+        requirePrimaryKey(metadata);
+        // Copied, because some collections do not accept a lookup of null
+        Set<Object> wanted = new HashSet<>(ids);
 
-        return rewriteWithDelete(descriptor, metadata, entity -> {
-            Object pkValue = primaryKey.getValue(entity);
-            return pkValue != null && ids.contains(pkValue);
-        });
+        return rewrite(
+                descriptor, metadata, RowChange.delete(row -> row.getId() != null && wanted.contains(row.getId())));
     }
 
     @Override
@@ -83,29 +80,20 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
 
     @Override
     public <T> int delete(CsvFileDescriptor descriptor, TableMetadata<T> metadata) {
-        return delete(descriptor, metadata, (Predicate<T>) entity -> true);
+        return rewrite(descriptor, metadata, RowChange.delete(row -> true));
     }
 
     @Override
     public <T> int delete(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Predicate<T> predicate) {
-        return rewriteWithDelete(descriptor, metadata, predicate);
+        return rewrite(descriptor, metadata, RowChange.deleteEntities(mapper, metadata, predicate));
     }
 
     @Override
     public <T> int update(CsvFileDescriptor descriptor, TableMetadata<T> metadata, T entity) {
         validator.validateOrThrow(entity, metadata);
 
-        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
         Object id = requirePrimaryKeyValue(metadata, entity);
-
-        return rewriteWithReplace(
-                descriptor,
-                metadata,
-                existing -> {
-                    Object existingId = primaryKey.getValue(existing);
-                    return existingId != null && existingId.equals(id);
-                },
-                entity);
+        return rewrite(descriptor, metadata, RowChange.replace(id, mapper.mapToRow(entity, metadata)));
     }
 
     @Override
@@ -158,36 +146,21 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
             }
         }
 
-        return rewriteWithAppend(descriptor, metadata, entities);
+        return rewrite(descriptor, metadata, RowChange.none(), entities);
     }
 
-    private <T> int rewriteWithAppend(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Collection<T> entities) {
-        return rewriteCsvAtomically(descriptor, metadata, Function.identity(), entities);
+    private <T> int rewrite(CsvFileDescriptor descriptor, TableMetadata<T> metadata, RowChange change) {
+        return rewrite(descriptor, metadata, change, List.of());
     }
 
-    private <T> int rewriteWithReplace(
-            CsvFileDescriptor descriptor, TableMetadata<T> metadata, Predicate<T> matcher, T replacement) {
-        return rewriteCsvAtomically(descriptor, metadata, entity -> matcher.test(entity) ? replacement : entity, null);
-    }
-
-    private <T> int rewriteWithDelete(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Predicate<T> predicate) {
-        return rewriteCsvAtomically(descriptor, metadata, entity -> predicate.test(entity) ? null : entity, null);
-    }
-
-    private <T> int rewriteCsvAtomically(
-            CsvFileDescriptor descriptor,
-            TableMetadata<T> metadata,
-            Function<T, T> transformer,
-            Collection<T> appendedEntities) {
+    private <T> int rewrite(
+            CsvFileDescriptor descriptor, TableMetadata<T> metadata, RowChange change, Collection<T> appendedEntities) {
         return FileLocks.withLock(
-                descriptor.getPath(), () -> rewriteCsv(descriptor, metadata, transformer, appendedEntities));
+                descriptor.getPath(), () -> rewriteCsv(descriptor, metadata, change, appendedEntities));
     }
 
     private <T> int rewriteCsv(
-            CsvFileDescriptor descriptor,
-            TableMetadata<T> metadata,
-            Function<T, T> transformer,
-            Collection<T> appendedEntities) {
+            CsvFileDescriptor descriptor, TableMetadata<T> metadata, RowChange change, Collection<T> appendedEntities) {
         Path path = descriptor.getPath();
         CsvContent content = reader.read(descriptor, metadata);
 
@@ -207,27 +180,26 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
         List<List<Object>> lines = new ArrayList<>();
         int affected = 0;
 
+        List<Row> rows = new ArrayList<>();
         for (CSVRecord record : content.records()) {
-            T entity = reader.toEntity(record, metadata, content.positions());
-            T transformed = transformer.apply(entity);
+            rows.add(reader.toRow(record, metadata, content.positions()));
+        }
+        List<Row> changedRows = change.apply(rows);
 
-            if (transformed == null) {
-                affected++; // deleted
-                continue;
+        for (int i = 0; i < rows.size(); i++) {
+            Row row = changedRows.get(i);
+            if (row != rows.get(i)) {
+                affected++; // deleted or updated
             }
-
-            if (!transformed.equals(entity)) {
-                affected++; // updated
+            if (row != null) {
+                lines.add(toLine(
+                        row, metadata, positions, width, content.records().get(i)));
             }
-
-            lines.add(toLine(mapper.mapToRow(transformed, metadata), metadata, positions, width, record));
         }
 
-        if (appendedEntities != null) {
-            for (T entity : appendedEntities) {
-                lines.add(toLine(mapper.mapToRow(entity, metadata), metadata, positions, width, null));
-                affected++;
-            }
+        for (T entity : appendedEntities) {
+            lines.add(toLine(mapper.mapToRow(entity, metadata), metadata, positions, width, null));
+            affected++;
         }
 
         write(descriptor, path, header, lines);
@@ -282,17 +254,14 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
     }
 
     private <T> Set<Object> getExistingIds(CsvFileDescriptor descriptor, TableMetadata<T> metadata) {
-        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
-        return reader.findAll(descriptor, metadata).stream()
-                .map(primaryKey::getValue)
+        return reader.fetchStore(descriptor, metadata).rows().stream()
+                .map(Row::getId)
                 .collect(Collectors.toCollection(HashSet::new));
     }
 
     private <T> long getCurrentId(CsvFileDescriptor descriptor, TableMetadata<T> metadata) {
-        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
-        return reader.findAll(descriptor, metadata).stream()
-                .filter(Objects::nonNull)
-                .map(primaryKey::getValue)
+        return reader.fetchStore(descriptor, metadata).rows().stream()
+                .map(Row::getId)
                 .filter(Objects::nonNull)
                 .mapToLong(value -> ((Number) value).longValue())
                 .max()

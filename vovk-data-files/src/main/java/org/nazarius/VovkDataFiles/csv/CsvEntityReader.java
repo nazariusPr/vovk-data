@@ -39,38 +39,19 @@ public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
 
     @Override
     public <T> List<T> findAll(CsvFileDescriptor descriptor, TableMetadata<T> metadata) {
-        return processCsv(descriptor, metadata, content -> {
-            List<T> elems = new ArrayList<>();
-
-            for (CSVRecord record : content.records()) {
-                Row row = toRow(record, metadata, content.positions());
-
-                T obj = mapper.mapToEntity(row, metadata);
-                elems.add(obj);
-            }
-            return elems;
-        });
+        return mapper.mapToEntities(fetchStore(descriptor, metadata).rows(), metadata);
     }
 
     @Override
     public <T> T findById(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Object id) {
-        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+        requirePrimaryKey(metadata);
 
-        return processCsv(descriptor, metadata, content -> {
-            for (CSVRecord record : content.records()) {
-                Row row = toRow(record, metadata, content.positions());
-
-                String pkColumn = primaryKey.getColumnName();
-                Class<?> columnType = primaryKey.getField().getType();
-                Object value = convertValue(row.get(pkColumn), columnType);
-
-                if (Objects.equals(id, value)) {
-                    return mapper.mapToEntity(row, metadata);
-                }
+        for (Row row : fetchStore(descriptor, metadata).rows()) {
+            if (Objects.equals(id, row.getId())) {
+                return mapper.mapToEntity(row, metadata);
             }
-
-            return null;
-        });
+        }
+        return null;
     }
 
     @Override
@@ -81,34 +62,22 @@ public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
 
     @Override
     public <T> List<T> find(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Predicate<T> predicate) {
-        return processCsv(descriptor, metadata, content -> {
-            List<T> elems = new ArrayList<>();
-
-            for (CSVRecord record : content.records()) {
-                Row row = toRow(record, metadata, content.positions());
-                T obj = mapper.mapToEntity(row, metadata);
-
-                if (predicate.test(obj)) {
-                    elems.add(obj);
-                }
-            }
-            return elems;
-        });
+        List<T> entities = findAll(descriptor, metadata);
+        entities.removeIf(predicate.negate());
+        return entities;
     }
 
     @Override
     public <T> Row fetchRow(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Predicate<T> predicate) {
-        return processCsv(descriptor, metadata, content -> {
-            for (CSVRecord record : content.records()) {
-                Row row = toRow(record, metadata, content.positions());
-                T obj = mapper.mapToEntity(row, metadata);
+        List<Row> rows = fetchStore(descriptor, metadata).rows();
+        List<T> entities = mapper.mapToEntities(rows, metadata);
 
-                if (predicate.test(obj)) {
-                    return row;
-                }
+        for (int i = 0; i < rows.size(); i++) {
+            if (predicate.test(entities.get(i))) {
+                return rows.get(i);
             }
-            return null;
-        });
+        }
+        return null;
     }
 
     @Override
@@ -124,17 +93,12 @@ public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
         });
     }
 
-    <T> T toEntity(CSVRecord record, TableMetadata<T> metadata, Map<String, Integer> positions) {
-        return mapper.mapToEntity(toRow(record, metadata, positions), metadata);
-    }
-
-    private <T> Row toRow(CSVRecord record, TableMetadata<T> metadata, Map<String, Integer> positions) {
-        Object id = null;
+    <T> Row toRow(CSVRecord record, TableMetadata<T> metadata, Map<String, Integer> positions) {
         LinkedHashMap<String, Object> values = new LinkedHashMap<>();
 
         for (ColumnMetadata column : metadata.getColumns().values()) {
             String columnName = column.getColumnName();
-            Class<?> type = column.getField().getType();
+            Class<?> type = column.getType();
             Integer position = positions.get(columnName);
 
             if (position != null && position >= record.size()) {
@@ -145,13 +109,9 @@ public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
             String raw = position == null ? null : record.get(position);
             Object value = defaultIfPrimitive(convertValue(raw, type), type);
             values.put(columnName, value);
-
-            if (column.isPrimaryKey()) {
-                id = value;
-            }
         }
 
-        return new DataRow(id, values);
+        return DataRow.of(metadata, values);
     }
 
     CsvContent read(CsvFileDescriptor descriptor, TableMetadata<?> metadata) {
@@ -214,7 +174,8 @@ public class CsvEntityReader implements FileEntityReader<CsvFileDescriptor> {
 
         // A column the file lacks is fine for a new field, but next to unknown columns it looks like a mismatch
         ColumnMetadata primaryKey = metadata.getPrimaryKey();
-        boolean keyMissing = primaryKey != null && missing.contains(primaryKey.getColumnName());
+        boolean keyMissing =
+                primaryKey != null && primaryKey.getColumnNames().stream().anyMatch(missing::contains);
 
         if (keyMissing || (!missing.isEmpty() && header.size() > positions.size())) {
             throw new IllegalStateException("CSV header " + header + " of " + descriptor.getPath() + " does not match "
