@@ -4,6 +4,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.function.Supplier;
 import org.nazarius.VovkDataCore.dsl.AbstractQuery;
+import org.nazarius.VovkDataCore.enums.ConflictMode;
 import org.nazarius.VovkDataCore.utils.Page;
 import org.nazarius.VovkDataCore.utils.Pageable;
 
@@ -32,6 +33,21 @@ public interface EntityManager {
     <T> int delete(T entity, Class<T> clazz);
 
     <T> int deleteAll(Class<T> clazz);
+
+    /**
+     * Writes rows that come from another data source as they are: they keep their primary keys, even if those are
+     * generated for new entities, and nothing is validated or passed on to related entities. Either all rows are
+     * written or none. See {@link DataTransfer} for a simple way to copy entities.
+     *
+     * @param rows need a value for every part of the primary key
+     */
+    <T> CopyResult importRows(Iterable<Row> rows, Class<T> clazz, ConflictMode mode);
+
+    /**
+     * Makes sure that entities of these classes can be used in a transaction. Only needed for data sources that may have
+     * to create something first, and cannot do so in the middle of a transaction.
+     */
+    default void prepare(Class<?>... entities) {}
 
     /**
      * Starts a transaction: from now on everything this thread does with this manager takes part in it, until it is

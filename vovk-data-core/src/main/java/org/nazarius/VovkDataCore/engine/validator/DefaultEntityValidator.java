@@ -11,8 +11,10 @@ import java.time.OffsetDateTime;
 import java.time.ZonedDateTime;
 import java.time.temporal.Temporal;
 import java.util.Date;
+import java.util.function.Function;
 import java.util.regex.Pattern;
 import org.nazarius.VovkDataCore.api.EntityValidator;
+import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.metadata.ValidationMetadata;
@@ -22,13 +24,22 @@ public class DefaultEntityValidator implements EntityValidator {
 
     @Override
     public <T> ValidationResult validate(T entity, TableMetadata<T> metadata) {
+        return validate(metadata, column -> column.getValue(entity));
+    }
+
+    /** Checks the values that an entity would get from a row */
+    public ValidationResult validateRow(Row row, TableMetadata<?> metadata) {
+        return validate(metadata, column -> column.read(row));
+    }
+
+    private ValidationResult validate(TableMetadata<?> metadata, Function<ColumnMetadata, Object> values) {
         for (ColumnMetadata column : metadata.getColumns().values()) {
             ValidationMetadata validation = column.getValidationMetadata();
             if (validation == null) {
                 continue;
             }
 
-            Object value = column.getValue(entity);
+            Object value = values.apply(column);
             String fieldName = column.getField().getName();
 
             String errorMessage = validateValue(value, validation);

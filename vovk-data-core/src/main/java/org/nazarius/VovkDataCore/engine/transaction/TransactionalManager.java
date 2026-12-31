@@ -4,14 +4,21 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
+import org.nazarius.VovkDataCore.api.CopyResult;
 import org.nazarius.VovkDataCore.api.EntityManager;
+import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.api.Transaction;
 import org.nazarius.VovkDataCore.api.TransactionException;
 import org.nazarius.VovkDataCore.engine.cache.L1CacheManager;
 import org.nazarius.VovkDataCore.engine.relation.CascadeExecutor;
 import org.nazarius.VovkDataCore.engine.relation.RelationOperations;
+import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
+import org.nazarius.VovkDataCore.engine.transfer.RowImporter;
+import org.nazarius.VovkDataCore.enums.ConflictMode;
+import org.nazarius.VovkDataCore.metadata.TableMetadata;
 
 /**
  * The part of transactions that is the same for all data sources: binding them to a thread, and keeping entities and
@@ -25,6 +32,9 @@ public abstract class TransactionalManager<S extends TransactionScope> extends L
 
     /** Starts a transaction in the data source */
     protected abstract S openScope();
+
+    /** Gives access to single operations, which take part in the current transaction */
+    protected abstract <R> R withOperations(Function<RelationOperations, R> action);
 
     /** The transaction of the current thread, or null */
     protected final S currentScope() {
@@ -67,6 +77,16 @@ public abstract class TransactionalManager<S extends TransactionScope> extends L
         inTransaction(() -> {
             action.run();
             return null;
+        });
+    }
+
+    @Override
+    public <T> CopyResult importRows(Iterable<Row> rows, Class<T> clazz, ConflictMode mode) {
+        TableMetadata<T> metadata = DefaultEntityScanner.scanStatic(clazz);
+        prepare(clazz);
+        return inTransaction(() -> {
+            cacheClear(clazz);
+            return withOperations(operations -> new RowImporter(operations, metadata).run(rows, mode));
         });
     }
 

@@ -3,6 +3,7 @@ package org.nazarius.VovkORM.sql.dialect;
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.sql.Timestamp;
@@ -12,6 +13,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
@@ -124,6 +126,32 @@ public class PostgresDialect implements Dialect {
             return;
         }
         Dialect.super.bind(statement, index, value);
+    }
+
+    @Override
+    public void skipKeys(Connection connection, String table, String keyColumn, long greatest) throws SQLException {
+        // Unlike the table, the column is not expected as it is written in SQL
+        String column = keyColumn.startsWith("\"") ? keyColumn.replace("\"", "") : keyColumn.toLowerCase(Locale.ROOT);
+
+        String sequence;
+        try (PreparedStatement statement = connection.prepareStatement("SELECT pg_get_serial_sequence(?, ?)")) {
+            statement.setString(1, table);
+            statement.setString(2, column);
+            try (ResultSet result = statement.executeQuery()) {
+                sequence = result.next() ? result.getString(1) : null;
+            }
+        }
+        if (sequence == null) {
+            throw new SQLException("The column has no sequence. If it uses one by default, assign it with"
+                    + " ALTER SEQUENCE ... OWNED BY " + table + "." + keyColumn);
+        }
+
+        String sql = "SELECT setval(?::regclass, GREATEST(?, (SELECT last_value FROM " + sequence + ")))";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            statement.setString(1, sequence);
+            statement.setLong(2, greatest);
+            statement.execute();
+        }
     }
 
     @Override

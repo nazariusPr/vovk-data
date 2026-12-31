@@ -18,6 +18,7 @@ import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Function;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.engine.mapper.DataRow;
@@ -38,6 +39,8 @@ import org.nazarius.VovkORM.sql.dialect.Dialect;
 import org.nazarius.VovkORM.utils.KeyConditions;
 
 public class JdbcEntityPersister implements SqlEntityPersister {
+    private static final int BATCH_SIZE = 500;
+
     private final EntityValidator validator;
     private final Dialect dialect;
 
@@ -185,6 +188,63 @@ public class JdbcEntityPersister implements SqlEntityPersister {
         return executePersistAction(connection, metadata.getTableName(), insert);
     }
 
+    @Override
+    public void writeRows(Connection connection, TableMetadata<?> metadata, List<Row> inserted, List<Row> replaced) {
+        final String TABLE = metadata.getTableName();
+        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+
+        executeBatches(connection, TABLE, inserted, row -> Insert.into(TABLE).values(row));
+        // A table that only links two others has nothing to replace
+        if (!metadata.getColumns().values().stream().allMatch(ColumnMetadata::isPrimaryKey)) {
+            executeBatches(connection, TABLE, replaced, row -> buildUpdateStatement(row, metadata));
+        }
+
+        if (primaryKey.getGenerationType() == GenerationType.AUTO) {
+            long greatest = inserted.stream()
+                    .map(primaryKey::read)
+                    .mapToLong(key -> key instanceof Number number ? number.longValue() : 0L)
+                    .max()
+                    .orElse(0L);
+            if (greatest > 0) {
+                skipKeys(connection, TABLE, primaryKey.getColumnName(), greatest);
+            }
+        }
+    }
+
+    // The database does not notice keys that it has not generated itself, and would generate them again
+    private void skipKeys(Connection connection, String table, String column, long greatest) {
+        try {
+            dialect.skipKeys(connection, table, column, greatest);
+        } catch (SQLException e) {
+            throw new DataAccessException(
+                    "Failed to make the database generate keys after " + greatest + " for " + table + "." + column, e);
+        }
+    }
+
+    // In the order of the rows. Those without the same nulls have different statements
+    private void executeBatches(
+            Connection connection, String table, List<Row> rows, Function<Row, SQLBuilder> toStatement) {
+        List<SqlStatement> statements = rows.stream()
+                .map(row -> toStatement.apply(row).toStatement(dialect))
+                .toList();
+
+        int next = 0;
+        while (next < statements.size()) {
+            String sql = statements.get(next).sql();
+            try (PreparedStatement batch = connection.prepareStatement(sql)) {
+                int end = Math.min(next + BATCH_SIZE, statements.size());
+                while (next < end && statements.get(next).sql().equals(sql)) {
+                    bind(batch, statements.get(next).parameters(), dialect);
+                    batch.addBatch();
+                    next++;
+                }
+                batch.executeBatch();
+            } catch (SQLException e) {
+                throw new DataAccessException("Failed to write rows to table: " + table, e);
+            }
+        }
+    }
+
     // One row per statement: drivers do not reliably report every key of a multi-row insert
     private <T> int insertReturningKeys(
             Connection connection, TableMetadata<T> metadata, ColumnMetadata primaryKey, Collection<T> entities) {
@@ -256,8 +316,15 @@ public class JdbcEntityPersister implements SqlEntityPersister {
         return update;
     }
 
-    private <T> Update buildUpdateStatement(T entity, TableMetadata<T> metadata) {
-        return buildUpdateStatement(entity, metadata, null);
+    private Update buildUpdateStatement(Row row, TableMetadata<?> metadata) {
+        ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+        Update update = Update.update(metadata.getTableName()).where(KeyConditions.eq(primaryKey, row.getId()));
+        for (ColumnMetadata column : metadata.getColumns().values()) {
+            if (!column.isPrimaryKey()) {
+                update.set(column.getColumnName(), row.get(column.getColumnName()));
+            }
+        }
+        return update;
     }
 
     private <T> Insert buildInsertStatement(Collection<T> entities, TableMetadata<T> metadata) {

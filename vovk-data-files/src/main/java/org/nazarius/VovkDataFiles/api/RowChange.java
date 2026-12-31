@@ -1,11 +1,14 @@
 package org.nazarius.VovkDataFiles.api;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.Row;
+import org.nazarius.VovkDataCore.engine.validator.UniqueColumns;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 
 /**
@@ -20,8 +23,19 @@ public interface RowChange {
         return rows -> rows;
     }
 
-    static RowChange replace(Object id, Row replacement) {
-        return forEach(row -> id.equals(row.getId()) ? replacement : row);
+    /**
+     * Replaces the rows with the same IDs. Fails if these rows, or those that are inserted along with this change, break
+     * a unique column.
+     */
+    static RowChange replace(List<Row> replaced, List<Row> inserted, UniqueColumns uniqueColumns) {
+        Map<Object, Row> replacements = new HashMap<>();
+        replaced.forEach(row -> replacements.put(row.getId(), row));
+        RowChange change = forEach(row -> row.getId() == null ? row : replacements.getOrDefault(row.getId(), row));
+
+        return rows -> {
+            uniqueColumns.requireFree(inserted, replaced, () -> rows);
+            return change.apply(rows);
+        };
     }
 
     static RowChange delete(Predicate<Row> matcher) {

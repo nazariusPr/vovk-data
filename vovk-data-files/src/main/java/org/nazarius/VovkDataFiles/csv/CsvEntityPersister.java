@@ -26,12 +26,14 @@ import org.apache.commons.csv.CSVRecord;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
+import org.nazarius.VovkDataCore.engine.validator.UniqueColumns;
 import org.nazarius.VovkDataCore.enums.GenerationType;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.utils.MetadataUtils;
 import org.nazarius.VovkDataFiles.api.FileEntityPersister;
 import org.nazarius.VovkDataFiles.api.FileLocks;
+import org.nazarius.VovkDataFiles.api.FileValues;
 import org.nazarius.VovkDataFiles.api.RowChange;
 
 public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor> {
@@ -92,8 +94,9 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
     public <T> int update(CsvFileDescriptor descriptor, TableMetadata<T> metadata, T entity) {
         validator.validateOrThrow(entity, metadata);
 
-        Object id = requirePrimaryKeyValue(metadata, entity);
-        return rewrite(descriptor, metadata, RowChange.replace(id, mapper.mapToRow(entity, metadata)));
+        requirePrimaryKeyValue(metadata, entity);
+        List<Row> replaced = List.of(mapper.mapToRow(entity, metadata));
+        return rewrite(descriptor, metadata, RowChange.replace(replaced, List.of(), new UniqueColumns(metadata, true)));
     }
 
     @Override
@@ -109,6 +112,19 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
         }
 
         return FileLocks.withLock(descriptor.getPath(), () -> insertLocked(descriptor, metadata, entities));
+    }
+
+    @Override
+    public void writeRows(
+            CsvFileDescriptor descriptor, TableMetadata<?> metadata, List<Row> inserted, List<Row> replaced) {
+        FileValues.requireReadable(inserted, metadata);
+        FileValues.requireReadable(replaced, metadata);
+
+        rewrite(
+                descriptor,
+                metadata,
+                RowChange.replace(replaced, inserted, new UniqueColumns(metadata, true)),
+                inserted);
     }
 
     @Override
@@ -132,6 +148,11 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
 
     private <T> int insertLocked(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Collection<T> entities) {
         ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+        // Before any entity gets a key, because a rejected one must not look saved
+        entities.forEach(entity -> validator.validateOrThrow(entity, metadata));
+        new UniqueColumns(metadata, true).requireFree(entities, () -> reader.fetchStore(descriptor, metadata)
+                .rows());
+
         // Only AUTO keys are numeric sequences; UUID and manual keys must not be read as numbers
         long currentId =
                 primaryKey.getGenerationType() == GenerationType.AUTO ? getCurrentId(descriptor, metadata) : 0L;
@@ -140,8 +161,6 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
                 ? getExistingIds(descriptor, metadata)
                 : Set.of();
         for (T entity : entities) {
-            validator.validateOrThrow(entity, metadata);
-
             Object id;
             switch (primaryKey.getGenerationType()) {
                 case MANUAL -> {
@@ -165,7 +184,10 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
             }
         }
 
-        return rewrite(descriptor, metadata, RowChange.none(), entities);
+        List<Row> rows = entities.stream()
+                .map(entity -> mapper.mapToRow(entity, metadata))
+                .toList();
+        return rewrite(descriptor, metadata, RowChange.none(), rows);
     }
 
     private <T> int rewrite(CsvFileDescriptor descriptor, TableMetadata<T> metadata, RowChange change) {
@@ -173,10 +195,10 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
     }
 
     private <T> int rewrite(
-            CsvFileDescriptor descriptor, TableMetadata<T> metadata, RowChange change, Collection<T> appendedEntities) {
+            CsvFileDescriptor descriptor, TableMetadata<T> metadata, RowChange change, List<Row> appendedRows) {
         return FileLocks.withLock(
                 descriptor.getPath(),
-                () -> rewriteCsv(descriptor, metadata, reader.read(descriptor, metadata), change, appendedEntities));
+                () -> rewriteCsv(descriptor, metadata, reader.read(descriptor, metadata), change, appendedRows));
     }
 
     private <T> int rewriteCsv(
@@ -184,7 +206,7 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
             TableMetadata<T> metadata,
             CsvContent content,
             RowChange change,
-            Collection<T> appendedEntities) {
+            List<Row> appendedRows) {
         Path path = descriptor.getPath();
 
         // Keep the file's own column order and its unknown columns; new entity columns go to the end
@@ -220,8 +242,8 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
             }
         }
 
-        for (T entity : appendedEntities) {
-            lines.add(toLine(mapper.mapToRow(entity, metadata), metadata, positions, width, null));
+        for (Row row : appendedRows) {
+            lines.add(toLine(row, metadata, positions, width, null));
             affected++;
         }
 

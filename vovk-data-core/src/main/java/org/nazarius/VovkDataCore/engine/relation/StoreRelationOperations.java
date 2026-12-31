@@ -51,4 +51,9 @@ public class StoreRelationOperations<S> implements RelationOperations {
     public <T> int deleteByIds(TableMetadata<T> metadata, Collection<Object> ids) {
         return persister.deleteByIds(sources.apply(metadata.getClazz()), metadata, ids);
     }
+
+    @Override
+    public void writeRows(TableMetadata<?> metadata, List<Row> inserted, List<Row> replaced) {
+        persister.writeRows(sources.apply(metadata.getClazz()), metadata, inserted, replaced);
+    }
 }
