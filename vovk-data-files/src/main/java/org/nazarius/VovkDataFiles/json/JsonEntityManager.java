@@ -3,6 +3,7 @@ package org.nazarius.VovkDataFiles.json;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 import org.nazarius.VovkDataCore.api.DataStore;
@@ -261,6 +262,11 @@ public class JsonEntityManager extends TransactionalManager<FileTransaction<Json
 
     private int cascading(ToIntFunction<CascadeExecutor> action) {
         return cascade(relations, action);
+    }
+
+    @Override
+    protected <R> R withOperations(Function<RelationOperations, R> action) {
+        return action.apply(relations);
     }
 
     @Override

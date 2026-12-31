@@ -93,6 +93,16 @@ public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
         return TableLocks.withLock(table, () -> insertInto(table, metadata, entities));
     }
 
+    @Override
+    public void writeRows(Storage storage, TableMetadata<?> metadata, List<Row> inserted, List<Row> replaced) {
+        Table table = requireTable(storage, metadata);
+        TableLocks.withLock(table, () -> {
+            inserted.forEach(row -> table.insert(row.getId(), row));
+            replaced.forEach(row -> table.update(row.getId(), row));
+            return inserted.size() + replaced.size();
+        });
+    }
+
     private <T> int insertInto(Table table, TableMetadata<T> metadata, Collection<T> entities) {
         int count = 0;
         ColumnMetadata primaryKey = metadata.getPrimaryKey();

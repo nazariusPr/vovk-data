@@ -3,6 +3,7 @@ package org.nazarius.VovkDataInMemory.engine.manager;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 import org.nazarius.VovkDataCore.api.DataStore;
@@ -278,6 +279,11 @@ public class DefaultInMemoryEntityManager extends TransactionalManager<StorageTr
 
     private int cascading(ToIntFunction<CascadeExecutor> action) {
         return cascade(relations, action);
+    }
+
+    @Override
+    protected <R> R withOperations(Function<RelationOperations, R> action) {
+        return action.apply(relations);
     }
 
     private List<Row> findRelated(

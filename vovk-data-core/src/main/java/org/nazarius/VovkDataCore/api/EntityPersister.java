@@ -1,6 +1,7 @@
 package org.nazarius.VovkDataCore.api;
 
 import java.util.Collection;
+import java.util.List;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 
 public interface EntityPersister<S> {
@@ -17,4 +18,12 @@ public interface EntityPersister<S> {
     <T> int insert(S source, TableMetadata<T> metadata, T entity);
 
     <T> int insert(S source, TableMetadata<T> metadata, Collection<T> entity);
+
+    /**
+     * Writes rows with the primary keys they have
+     *
+     * @param inserted rows that do not exist yet
+     * @param replaced new values of rows that exist
+     */
+    void writeRows(S source, TableMetadata<?> metadata, List<Row> inserted, List<Row> replaced);
 }

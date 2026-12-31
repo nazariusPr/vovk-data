@@ -70,6 +70,11 @@ public class JdbcRelationOperations implements RelationOperations {
         return deleted;
     }
 
+    @Override
+    public void writeRows(TableMetadata<?> metadata, List<Row> inserted, List<Row> replaced) {
+        persister.writeRows(connection, metadata, inserted, replaced);
+    }
+
     private static <V> List<List<V>> split(Collection<V> values) {
         List<V> all = new ArrayList<>(values);
         List<List<V>> parts = new ArrayList<>();

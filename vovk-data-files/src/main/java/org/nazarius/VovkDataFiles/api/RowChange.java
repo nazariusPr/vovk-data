@@ -2,6 +2,7 @@ package org.nazarius.VovkDataFiles.api;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 import org.nazarius.VovkDataCore.api.EntityMapper;
@@ -22,6 +23,11 @@ public interface RowChange {
 
     static RowChange replace(Object id, Row replacement) {
         return forEach(row -> id.equals(row.getId()) ? replacement : row);
+    }
+
+    /** @param replacements by ID */
+    static RowChange replaceAll(Map<Object, Row> replacements) {
+        return forEach(row -> row.getId() == null ? row : replacements.getOrDefault(row.getId(), row));
     }
 
     static RowChange delete(Predicate<Row> matcher) {

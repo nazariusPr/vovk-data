@@ -13,8 +13,10 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -30,6 +32,7 @@ import org.nazarius.VovkDataCore.utils.MetadataUtils;
 import org.nazarius.VovkDataFiles.api.FileDescriptor;
 import org.nazarius.VovkDataFiles.api.FileEntityPersister;
 import org.nazarius.VovkDataFiles.api.FileLocks;
+import org.nazarius.VovkDataFiles.api.FileValues;
 import org.nazarius.VovkDataFiles.api.RowChange;
 
 public class JsonEntityPersister implements FileEntityPersister<JsonFileDescriptor> {
@@ -112,6 +115,17 @@ public class JsonEntityPersister implements FileEntityPersister<JsonFileDescript
     }
 
     @Override
+    public void writeRows(
+            JsonFileDescriptor descriptor, TableMetadata<?> metadata, List<Row> inserted, List<Row> replaced) {
+        FileValues.requireReadable(inserted, metadata);
+        FileValues.requireReadable(replaced, metadata);
+
+        Map<Object, Row> replacements = new HashMap<>();
+        replaced.forEach(row -> replacements.put(row.getId(), row));
+        rewrite(descriptor, metadata, RowChange.replaceAll(replacements), inserted);
+    }
+
+    @Override
     public void create(JsonFileDescriptor descriptor, TableMetadata<?> metadata) {
         write(descriptor, metadata, List.of());
     }
@@ -151,7 +165,10 @@ public class JsonEntityPersister implements FileEntityPersister<JsonFileDescript
             }
         }
 
-        return rewrite(descriptor, metadata, RowChange.none(), entities);
+        List<Row> rows = entities.stream()
+                .map(entity -> mapper.mapToRow(entity, metadata))
+                .toList();
+        return rewrite(descriptor, metadata, RowChange.none(), rows);
     }
 
     private <T> int rewrite(JsonFileDescriptor descriptor, TableMetadata<T> metadata, RowChange change) {
@@ -159,19 +176,12 @@ public class JsonEntityPersister implements FileEntityPersister<JsonFileDescript
     }
 
     private <T> int rewrite(
-            JsonFileDescriptor descriptor,
-            TableMetadata<T> metadata,
-            RowChange change,
-            Collection<T> appendedEntities) {
-        return FileLocks.withLock(
-                descriptor.getPath(), () -> rewriteJson(descriptor, metadata, change, appendedEntities));
+            JsonFileDescriptor descriptor, TableMetadata<T> metadata, RowChange change, List<Row> appendedRows) {
+        return FileLocks.withLock(descriptor.getPath(), () -> rewriteJson(descriptor, metadata, change, appendedRows));
     }
 
     private <T> int rewriteJson(
-            JsonFileDescriptor descriptor,
-            TableMetadata<T> metadata,
-            RowChange change,
-            Collection<T> appendedEntities) {
+            JsonFileDescriptor descriptor, TableMetadata<T> metadata, RowChange change, List<Row> appendedRows) {
         List<Row> rows = reader.fetchStore(descriptor, metadata).rows();
         List<Row> changedRows = change.apply(rows);
 
@@ -188,8 +198,8 @@ public class JsonEntityPersister implements FileEntityPersister<JsonFileDescript
             }
         }
 
-        for (T entity : appendedEntities) {
-            newRows.add(mapper.mapToRow(entity, metadata));
+        for (Row row : appendedRows) {
+            newRows.add(row);
             affected++;
         }
 

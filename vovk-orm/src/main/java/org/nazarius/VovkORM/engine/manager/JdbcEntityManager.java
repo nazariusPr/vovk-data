@@ -20,6 +20,7 @@ import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.dsl.AbstractQuery;
 import org.nazarius.VovkDataCore.engine.mapper.DefaultEntityMapper;
 import org.nazarius.VovkDataCore.engine.relation.CascadeExecutor;
+import org.nazarius.VovkDataCore.engine.relation.RelationOperations;
 import org.nazarius.VovkDataCore.engine.relation.RelationalEntityMapper;
 import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
 import org.nazarius.VovkDataCore.engine.transaction.TransactionalManager;
@@ -87,6 +88,11 @@ public class JdbcEntityManager extends TransactionalManager<JdbcTransaction> imp
         for (Class<?> entity : entities) {
             metadataOf(entity);
         }
+    }
+
+    @Override
+    public void prepare(Class<?>... entities) {
+        register(entities);
     }
 
     @Override
@@ -335,6 +341,11 @@ public class JdbcEntityManager extends TransactionalManager<JdbcTransaction> imp
     @Override
     protected JdbcTransaction openScope() {
         return new JdbcTransaction(dataSource);
+    }
+
+    @Override
+    protected <R> R withOperations(Function<RelationOperations, R> action) {
+        return withConnection(conn -> action.apply(new JdbcRelationOperations(conn, reader, persister)));
     }
 
     private <T> int deleteCascading(Where where, TableMetadata<T> metadata) {

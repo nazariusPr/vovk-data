@@ -1,6 +1,12 @@
 package org.nazarius.VovkORM.sql.dialect;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.ResultSetMetaData;
+import java.sql.SQLException;
+import java.sql.Statement;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
@@ -74,6 +80,37 @@ public class H2Dialect implements Dialect {
             return "VARCHAR(" + length + ")";
         }
         return TYPE_MAPPING.get(javaType);
+    }
+
+    @Override
+    public void skipKeys(Connection connection, String table, String keyColumn, long greatest) throws SQLException {
+        Long next = findNextKey(connection, table, keyColumn);
+        if (next == null) {
+            throw new SQLException("The column is not an identity column");
+        }
+        if (next <= greatest) {
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("ALTER TABLE " + table + " ALTER COLUMN " + keyColumn + " RESTART WITH "
+                        + Math.addExact(greatest, 1));
+            }
+        }
+    }
+
+    private Long findNextKey(Connection connection, String table, String keyColumn) throws SQLException {
+        String sql = "SELECT identity_base FROM information_schema.columns"
+                + " WHERE table_schema = ? AND table_name = ? AND column_name = ?";
+        try (Statement statement = connection.createStatement();
+                ResultSet empty = statement.executeQuery("SELECT " + keyColumn + " FROM " + table + " WHERE 1 = 0");
+                PreparedStatement query = connection.prepareStatement(sql)) {
+            // The names as the database knows them, whatever schema and quotes they are written with in SQL
+            ResultSetMetaData names = empty.getMetaData();
+            query.setString(1, names.getSchemaName(1));
+            query.setString(2, names.getTableName(1));
+            query.setString(3, names.getColumnName(1));
+            try (ResultSet result = query.executeQuery()) {
+                return result.next() ? result.getObject(1, Long.class) : null;
+            }
+        }
     }
 
     @Override

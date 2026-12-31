@@ -1,6 +1,8 @@
 package org.nazarius.VovkDataCore.utils;
 
 import java.lang.reflect.Array;
+import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -75,6 +77,12 @@ public class GeneralUtils {
             if (targetType == Boolean.class || targetType == boolean.class) {
                 return Boolean.parseBoolean(str);
             }
+            if (targetType == BigDecimal.class) {
+                return new BigDecimal(str);
+            }
+            if (targetType == BigInteger.class) {
+                return new BigInteger(str);
+            }
             if (targetType == UUID.class) {
                 return UUID.fromString(str);
             }
@@ -113,6 +121,12 @@ public class GeneralUtils {
             }
             if (targetType == Byte.class || targetType == byte.class) {
                 return number.byteValue();
+            }
+            if (targetType == BigDecimal.class) {
+                return new BigDecimal(number.toString());
+            }
+            if (targetType == BigInteger.class) {
+                return new BigDecimal(number.toString()).toBigInteger();
             }
             // Oracle has no boolean columns, so they are stored as 0 and 1
             if (targetType == Boolean.class || targetType == boolean.class) {
