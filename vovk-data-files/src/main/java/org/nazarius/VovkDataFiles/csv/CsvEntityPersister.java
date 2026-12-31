@@ -26,6 +26,7 @@ import org.apache.commons.csv.CSVRecord;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
+import org.nazarius.VovkDataCore.engine.validator.UniqueColumns;
 import org.nazarius.VovkDataCore.enums.GenerationType;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
@@ -93,8 +94,9 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
     public <T> int update(CsvFileDescriptor descriptor, TableMetadata<T> metadata, T entity) {
         validator.validateOrThrow(entity, metadata);
 
-        Object id = requirePrimaryKeyValue(metadata, entity);
-        return rewrite(descriptor, metadata, RowChange.replace(id, mapper.mapToRow(entity, metadata)));
+        requirePrimaryKeyValue(metadata, entity);
+        List<Row> replaced = List.of(mapper.mapToRow(entity, metadata));
+        return rewrite(descriptor, metadata, RowChange.replace(replaced, List.of(), new UniqueColumns(metadata, true)));
     }
 
     @Override
@@ -118,9 +120,11 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
         FileValues.requireReadable(inserted, metadata);
         FileValues.requireReadable(replaced, metadata);
 
-        Map<Object, Row> replacements = new HashMap<>();
-        replaced.forEach(row -> replacements.put(row.getId(), row));
-        rewrite(descriptor, metadata, RowChange.replaceAll(replacements), inserted);
+        rewrite(
+                descriptor,
+                metadata,
+                RowChange.replace(replaced, inserted, new UniqueColumns(metadata, true)),
+                inserted);
     }
 
     @Override
@@ -144,6 +148,11 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
 
     private <T> int insertLocked(CsvFileDescriptor descriptor, TableMetadata<T> metadata, Collection<T> entities) {
         ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+        // Before any entity gets a key, because a rejected one must not look saved
+        entities.forEach(entity -> validator.validateOrThrow(entity, metadata));
+        new UniqueColumns(metadata, true).requireFree(entities, () -> reader.fetchStore(descriptor, metadata)
+                .rows());
+
         // Only AUTO keys are numeric sequences; UUID and manual keys must not be read as numbers
         long currentId =
                 primaryKey.getGenerationType() == GenerationType.AUTO ? getCurrentId(descriptor, metadata) : 0L;
@@ -152,8 +161,6 @@ public class CsvEntityPersister implements FileEntityPersister<CsvFileDescriptor
                 ? getExistingIds(descriptor, metadata)
                 : Set.of();
         for (T entity : entities) {
-            validator.validateOrThrow(entity, metadata);
-
             Object id;
             switch (primaryKey.getGenerationType()) {
                 case MANUAL -> {

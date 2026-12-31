@@ -12,6 +12,7 @@ import java.util.UUID;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
+import org.nazarius.VovkDataCore.engine.validator.UniqueColumns;
 import org.nazarius.VovkDataCore.enums.GenerationType;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
@@ -72,7 +73,10 @@ public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
         Object id = requirePrimaryKeyValue(metadata, entity);
         Row row = mapper.mapToRow(entity, metadata);
 
-        return TableLocks.withLock(table, () -> table.update(id, row));
+        return TableLocks.withLock(table, () -> {
+            new UniqueColumns(metadata, false).requireFree(List.of(), List.of(row), table::findAll);
+            return table.update(id, row);
+        });
     }
 
     @Override
@@ -97,6 +101,7 @@ public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
     public void writeRows(Storage storage, TableMetadata<?> metadata, List<Row> inserted, List<Row> replaced) {
         Table table = requireTable(storage, metadata);
         TableLocks.withLock(table, () -> {
+            new UniqueColumns(metadata, false).requireFree(inserted, replaced, table::findAll);
             inserted.forEach(row -> table.insert(row.getId(), row));
             replaced.forEach(row -> table.update(row.getId(), row));
             return inserted.size() + replaced.size();
@@ -106,12 +111,14 @@ public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
     private <T> int insertInto(Table table, TableMetadata<T> metadata, Collection<T> entities) {
         int count = 0;
         ColumnMetadata primaryKey = metadata.getPrimaryKey();
+        // Before any entity gets a key, because a rejected one must not look saved
+        entities.forEach(entity -> validator.validateOrThrow(entity, metadata));
+        new UniqueColumns(metadata, false).requireFree(entities, table::findAll);
+
         // Only AUTO keys are numeric sequences; UUID and manual keys must not be read as numbers
         long currentId = primaryKey.getGenerationType() == GenerationType.AUTO ? getCurrentId(table) : 0L;
 
         for (T entity : entities) {
-            validator.validateOrThrow(entity, metadata);
-
             Object id;
             switch (primaryKey.getGenerationType()) {
                 case MANUAL -> id = requirePrimaryKeyValue(metadata, entity);

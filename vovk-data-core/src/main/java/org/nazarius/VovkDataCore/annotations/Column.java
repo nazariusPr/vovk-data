@@ -14,5 +14,9 @@ public @interface Column {
 
     int length() default 255;
 
+    /**
+     * Whether two entities cannot have the same value here; null can repeat. A database only checks this if its table has
+     * such a constraint, as tables created by the library do. In a CSV file an empty text counts as null.
+     */
     boolean unique() default false;
 }

@@ -14,10 +14,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
@@ -26,6 +24,7 @@ import java.util.stream.Collectors;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
+import org.nazarius.VovkDataCore.engine.validator.UniqueColumns;
 import org.nazarius.VovkDataCore.enums.GenerationType;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
@@ -97,8 +96,10 @@ public class XmlEntityPersister implements FileEntityPersister<XmlFileDescriptor
     public <T> int update(XmlFileDescriptor descriptor, TableMetadata<T> metadata, T entity) {
         validator.validateOrThrow(entity, metadata);
 
-        Object id = requirePrimaryKeyValue(metadata, entity);
-        return rewrite(descriptor, metadata, RowChange.replace(id, mapper.mapToRow(entity, metadata)));
+        requirePrimaryKeyValue(metadata, entity);
+        List<Row> replaced = List.of(mapper.mapToRow(entity, metadata));
+        return rewrite(
+                descriptor, metadata, RowChange.replace(replaced, List.of(), new UniqueColumns(metadata, false)));
     }
 
     @Override
@@ -122,9 +123,11 @@ public class XmlEntityPersister implements FileEntityPersister<XmlFileDescriptor
         FileValues.requireReadable(inserted, metadata);
         FileValues.requireReadable(replaced, metadata);
 
-        Map<Object, Row> replacements = new HashMap<>();
-        replaced.forEach(row -> replacements.put(row.getId(), row));
-        rewrite(descriptor, metadata, RowChange.replaceAll(replacements), inserted);
+        rewrite(
+                descriptor,
+                metadata,
+                RowChange.replace(replaced, inserted, new UniqueColumns(metadata, false)),
+                inserted);
     }
 
     @Override
@@ -134,6 +137,11 @@ public class XmlEntityPersister implements FileEntityPersister<XmlFileDescriptor
 
     private <T> int insertLocked(XmlFileDescriptor descriptor, TableMetadata<T> metadata, Collection<T> entities) {
         ColumnMetadata primaryKey = requirePrimaryKey(metadata);
+        // Before any entity gets a key, because a rejected one must not look saved
+        entities.forEach(entity -> validator.validateOrThrow(entity, metadata));
+        new UniqueColumns(metadata, false).requireFree(entities, () -> reader.fetchStore(descriptor, metadata)
+                .rows());
+
         // Only AUTO keys are numeric sequences; UUID and manual keys must not be read as numbers
         long currentId =
                 primaryKey.getGenerationType() == GenerationType.AUTO ? getCurrentId(descriptor, metadata) : 0L;
@@ -142,8 +150,6 @@ public class XmlEntityPersister implements FileEntityPersister<XmlFileDescriptor
                 ? getExistingIds(descriptor, metadata)
                 : Set.of();
         for (T entity : entities) {
-            validator.validateOrThrow(entity, metadata);
-
             Object id;
             switch (primaryKey.getGenerationType()) {
                 case MANUAL -> {
