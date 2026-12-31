@@ -5,13 +5,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.nazarius.VovkORM.engine.manager.TestManagers.create;
+import static org.nazarius.VovkORM.engine.manager.TestManagers.createDatabase;
+import static org.nazarius.VovkORM.engine.manager.TestManagers.createMemory;
 
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.Connection;
-import java.sql.SQLException;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -19,7 +20,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
-import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -39,24 +39,11 @@ import org.nazarius.VovkDataCore.api.Transaction;
 import org.nazarius.VovkDataCore.engine.mapper.DataRow;
 import org.nazarius.VovkDataCore.enums.ConflictMode;
 import org.nazarius.VovkDataCore.enums.GenerationType;
-import org.nazarius.VovkDataCore.enums.SchemaMode;
 import org.nazarius.VovkDataFiles.csv.CsvEntityManager;
-import org.nazarius.VovkDataFiles.json.JsonEntityManager;
-import org.nazarius.VovkDataFiles.xml.XmlEntityManager;
-import org.nazarius.VovkDataInMemory.engine.manager.DefaultInMemoryEntityManager;
-import org.nazarius.VovkDataInMemory.internal.InMemoryStorage;
 import org.nazarius.VovkORM.api.DataAccessException;
-import org.nazarius.VovkORM.datasource.BasicDataSource;
+import org.nazarius.VovkORM.engine.manager.TestManagers.Kind;
 
 class DataTransferTest {
-
-    enum Kind {
-        JDBC,
-        CSV,
-        JSON,
-        XML,
-        MEMORY
-    }
 
     enum Level {
         JUNIOR,
@@ -150,8 +137,8 @@ class DataTransferTest {
     @ParameterizedTest
     @MethodSource("pairs")
     void copiesBetweenAllDataSources(Kind from, Kind to) {
-        EntityManager source = create(from);
-        EntityManager target = create(to);
+        EntityManager source = create(from, directory);
+        EntityManager target = create(to, directory);
 
         City removed = new City("Removed");
         City lviv = new City("Lviv");
@@ -209,7 +196,7 @@ class DataTransferTest {
         EntityManager source = createMemory();
         source.saveAll(List.of(new City("Lviv"), new City("Kyiv")), City.class);
         source.save(new Worker("Ann", null), Worker.class);
-        EntityManager target = create(to);
+        EntityManager target = create(to, directory);
         Worker existing = new Worker("Existing", null);
         target.save(existing, Worker.class);
 
@@ -228,7 +215,7 @@ class DataTransferTest {
         EntityManager source = createMemory();
         source.saveAll(List.of(new City("New 1"), new City("New 2")), City.class);
         source.saveAll(List.of(new Seat(1, 1, "New"), new Seat(1, 2, "New")), Seat.class);
-        EntityManager target = create(to);
+        EntityManager target = create(to, directory);
         City old = new City("Old");
         target.save(old, City.class);
         target.save(new Seat(1, 1, "Old"), Seat.class);
@@ -254,7 +241,7 @@ class DataTransferTest {
     void takesPartInAnActiveTransaction(Kind to) {
         EntityManager source = createMemory();
         source.save(new City("Lviv"), City.class);
-        EntityManager target = create(to);
+        EntityManager target = create(to, directory);
         target.save(new City("Existing"), City.class);
         target.deleteAll(City.class);
 
@@ -339,7 +326,7 @@ class DataTransferTest {
         Photo photo = new Photo();
         photo.content = new byte[] {1, 2, 3};
         source.save(photo, Photo.class);
-        EntityManager target = create(to);
+        EntityManager target = create(to, directory);
 
         IllegalStateException e = assertThrows(
                 IllegalStateException.class,
@@ -400,31 +387,5 @@ class DataTransferTest {
 
     private static Row worker(Long id, String name) {
         return new DataRow(id, new LinkedHashMap<>()).put("id", id).put("name", name);
-    }
-
-    private EntityManager create(Kind kind) {
-        Path files = directory.resolve(UUID.randomUUID().toString());
-        return switch (kind) {
-            case JDBC -> createDatabase();
-            case CSV -> new CsvEntityManager(files);
-            case JSON -> new JsonEntityManager(files);
-            case XML -> new XmlEntityManager(files);
-            case MEMORY -> createMemory();
-        };
-    }
-
-    private static EntityManager createMemory() {
-        return new DefaultInMemoryEntityManager(new InMemoryStorage(), SchemaMode.UPDATE);
-    }
-
-    private static EntityManager createDatabase() {
-        DataSource dataSource =
-                new BasicDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
-        // Fails early if the database is not available
-        try (Connection ignored = dataSource.getConnection()) {
-            return new JdbcEntityManager(dataSource, SchemaMode.UPDATE);
-        } catch (SQLException e) {
-            throw new IllegalStateException(e);
-        }
     }
 }

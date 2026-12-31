@@ -1,5 +1,6 @@
 package org.nazarius.VovkDataCore.engine.transfer;
 
+import static org.nazarius.VovkDataCore.utils.GeneralUtils.boxed;
 import static org.nazarius.VovkDataCore.utils.GeneralUtils.defaultIfPrimitive;
 import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKey;
 
@@ -114,10 +115,6 @@ public final class RowImporter {
         List<Object> key = new ArrayList<>();
         requirePrimaryKey(metadata).getColumnNames().forEach(column -> key.add(row.get(column)));
         return metadata.getClazz().getSimpleName() + " " + (key.size() == 1 ? key.getFirst() : key);
-    }
-
-    private static Class<?> boxed(Class<?> type) {
-        return type.isPrimitive() ? defaultIfPrimitive(null, type).getClass() : type;
     }
 
     private Map<Object, Row> byKey(List<Row> rows) {

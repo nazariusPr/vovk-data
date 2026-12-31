@@ -87,13 +87,40 @@ public class User {
 
     @Validate(notNull = true)
     private String email;
+
+    private int age;
+
+    @ManyToOne
+    private City city;
+
+    // гетери: getId(), getUsername(), getAge(), getCity() ...
 }
 
-// Використання (псевдокод):
-EntityManager<User> mgr = InMemoryEntityManager.create(...);
-mgr.save(user);
-List<User> results = mgr.query().where("age >", 18).orderBy("name").fetchPage(0, 50);
+// CSV-файли в директорії; для БД — new JdbcEntityManager(dataSource, SchemaMode.UPDATE)
+EntityManager manager = new CsvEntityManager(Path.of("data"));
+manager.save(user, User.class);
+
+// Поля задаються посиланнями на гетери, тому перейменування гетера виявить компілятор
+List<User> adults = manager.query(User.class)
+        .where(gt(User::getAge, 18))
+        .sort(Sort.asc(User::getUsername))
+        .limit(50)
+        .list();
+
+// Агрегації: sum, avg, min, max
+Double averageAge = manager.query(User.class).avg(User::getAge);
+
+// Групування
+List<Group> groups = manager.query(User.class)
+        .groupBy(User::getCity)
+        .select(count(), max(User::getAge));
+for (Group group : groups) {
+    City city = group.get(User::getCity);
+    long users = group.get(count());
+}
 ```
+
+Умови (`gt`, `eq`, `like` ...) — статичні методи класу `Conditions`, агрегації для груп — класу `Aggregates`. Замість гетера можна вказати назву колонки: `gt("age", 18)`.
 
 Конкретні приклади і API — у коді модулів `vovk-data-core` та тестах → перегляньте `src/main/java` і `src/test/java` у відповідних підпроєктах.
 

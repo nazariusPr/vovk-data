@@ -4,16 +4,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.nazarius.VovkORM.engine.manager.TestManagers.create;
 
 import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.sql.Connection;
-import java.sql.SQLException;
 import java.util.List;
-import java.util.UUID;
-import javax.sql.DataSource;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -25,24 +22,11 @@ import org.nazarius.VovkDataCore.annotations.PrimaryKey;
 import org.nazarius.VovkDataCore.api.DataTransfer;
 import org.nazarius.VovkDataCore.api.EntityManager;
 import org.nazarius.VovkDataCore.enums.ConflictMode;
-import org.nazarius.VovkDataCore.enums.SchemaMode;
 import org.nazarius.VovkDataFiles.csv.CsvEntityManager;
-import org.nazarius.VovkDataFiles.json.JsonEntityManager;
-import org.nazarius.VovkDataFiles.xml.XmlEntityManager;
-import org.nazarius.VovkDataInMemory.engine.manager.DefaultInMemoryEntityManager;
-import org.nazarius.VovkDataInMemory.internal.InMemoryStorage;
-import org.nazarius.VovkORM.datasource.BasicDataSource;
+import org.nazarius.VovkORM.engine.manager.TestManagers.Kind;
 
 /** Unique columns have to behave the same in every data source, whether or not it knows them itself */
 class UniqueColumnTest {
-
-    enum Kind {
-        JDBC,
-        CSV,
-        JSON,
-        XML,
-        MEMORY
-    }
 
     @Entity(name = "users")
     public static class User {
@@ -89,7 +73,7 @@ class UniqueColumnTest {
     @ParameterizedTest
     @EnumSource(Kind.class)
     void aTakenValueCannotBeSaved(Kind kind) {
-        EntityManager manager = create(kind);
+        EntityManager manager = create(kind, directory);
         manager.save(new User("ann@mail.com", "Ann"), User.class);
         User other = new User("ann@mail.com", "Other");
 
@@ -105,7 +89,7 @@ class UniqueColumnTest {
     @ParameterizedTest
     @EnumSource(Kind.class)
     void entitiesSavedTogetherCannotShareAValue(Kind kind) {
-        EntityManager manager = create(kind);
+        EntityManager manager = create(kind, directory);
         List<User> users = List.of(new User("a", "1"), new User("b", "2"), new User("a", "3"));
 
         assertThrows(RuntimeException.class, () -> manager.saveAll(users, User.class));
@@ -117,7 +101,7 @@ class UniqueColumnTest {
     @ParameterizedTest
     @EnumSource(Kind.class)
     void nullCanRepeat(Kind kind) {
-        EntityManager manager = create(kind);
+        EntityManager manager = create(kind, directory);
         User user = new User(null, "1");
         manager.save(user, User.class);
         manager.saveAll(List.of(new User(null, "2"), new User(null, "3")), User.class);
@@ -130,7 +114,7 @@ class UniqueColumnTest {
     @ParameterizedTest
     @EnumSource(Kind.class)
     void anEmptyTextIsAValueUnlessTheFormatCannotKeepIt(Kind kind) {
-        EntityManager manager = create(kind);
+        EntityManager manager = create(kind, directory);
         manager.save(new User("", "1"), User.class);
         User second = new User("", "2");
 
@@ -144,7 +128,7 @@ class UniqueColumnTest {
     @ParameterizedTest
     @EnumSource(Kind.class)
     void updateChecksOnlyOtherEntities(Kind kind) {
-        EntityManager manager = create(kind);
+        EntityManager manager = create(kind, directory);
         User ann = new User("ann@mail.com", "Ann");
         User bob = new User("bob@mail.com", "Bob");
         manager.saveAll(List.of(ann, bob), User.class);
@@ -168,7 +152,7 @@ class UniqueColumnTest {
     @ParameterizedTest
     @EnumSource(Kind.class)
     void updatingAMissingEntityIsNotAConflict(Kind kind) {
-        EntityManager manager = create(kind);
+        EntityManager manager = create(kind, directory);
         manager.save(new User("ann@mail.com", "Ann"), User.class);
         User missing = new User("ann@mail.com", "Missing");
         missing.id = 99L;
@@ -179,7 +163,7 @@ class UniqueColumnTest {
     @ParameterizedTest
     @EnumSource(Kind.class)
     void numbersAreComparedByValue(Kind kind) {
-        EntityManager manager = create(kind);
+        EntityManager manager = create(kind, directory);
         User first = new User("a", "1");
         first.code = new BigDecimal("10.5");
         manager.save(first, User.class);
@@ -192,7 +176,7 @@ class UniqueColumnTest {
     @ParameterizedTest
     @EnumSource(Kind.class)
     void aOneToOneRelationshipHasOneOwner(Kind kind) {
-        EntityManager manager = create(kind);
+        EntityManager manager = create(kind, directory);
         User user = new User("ann@mail.com", "Ann");
         manager.save(user, User.class);
         manager.save(new Passport("A1", user), Passport.class);
@@ -205,7 +189,7 @@ class UniqueColumnTest {
     @ParameterizedTest
     @EnumSource(Kind.class)
     void aFailedSaveRollsTheTransactionBack(Kind kind) {
-        EntityManager manager = create(kind);
+        EntityManager manager = create(kind, directory);
         manager.save(new User("ann@mail.com", "Ann"), User.class);
 
         assertThrows(
@@ -222,9 +206,9 @@ class UniqueColumnTest {
     @ParameterizedTest
     @EnumSource(Kind.class)
     void copyingFailsInEveryConflictMode(Kind kind) {
-        EntityManager source = create(Kind.MEMORY);
+        EntityManager source = create(Kind.MEMORY, directory);
         source.saveAll(List.of(new User("new@mail.com", "New"), new User("ann@mail.com", "Ann 2")), User.class);
-        EntityManager target = create(kind);
+        EntityManager target = create(kind, directory);
         target.save(new User("ann@mail.com", "Ann"), User.class);
         source.deleteById(1L, User.class);
         source.save(new User("third@mail.com", "Third"), User.class);
@@ -240,9 +224,9 @@ class UniqueColumnTest {
     @ParameterizedTest
     @EnumSource(Kind.class)
     void replacingWithTheSameValueIsNotAConflict(Kind kind) {
-        EntityManager source = create(Kind.MEMORY);
+        EntityManager source = create(Kind.MEMORY, directory);
         source.save(new User("ann@mail.com", "Anna"), User.class);
-        EntityManager target = create(kind);
+        EntityManager target = create(kind, directory);
         target.save(new User("ann@mail.com", "Ann"), User.class);
 
         DataTransfer.from(source).to(target).onConflict(ConflictMode.REPLACE).copy(User.class);
@@ -267,27 +251,5 @@ class UniqueColumnTest {
 
         bob.email = "b";
         assertEquals(1, manager.update(bob, User.class));
-    }
-
-    private EntityManager create(Kind kind) {
-        Path files = directory.resolve(UUID.randomUUID().toString());
-        return switch (kind) {
-            case JDBC -> createDatabase();
-            case CSV -> new CsvEntityManager(files);
-            case JSON -> new JsonEntityManager(files);
-            case XML -> new XmlEntityManager(files);
-            case MEMORY -> new DefaultInMemoryEntityManager(new InMemoryStorage(), SchemaMode.UPDATE);
-        };
-    }
-
-    private static EntityManager createDatabase() {
-        DataSource dataSource =
-                new BasicDataSource("jdbc:h2:mem:" + UUID.randomUUID() + ";DB_CLOSE_DELAY=-1", "sa", "");
-        // Fails early if the database is not available
-        try (Connection ignored = dataSource.getConnection()) {
-            return new JdbcEntityManager(dataSource, SchemaMode.UPDATE);
-        } catch (SQLException e) {
-            throw new IllegalStateException(e);
-        }
     }
 }

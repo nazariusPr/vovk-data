@@ -3,6 +3,7 @@ package org.nazarius.VovkDataCore.utils;
 import java.lang.reflect.Array;
 import java.math.BigDecimal;
 import java.math.BigInteger;
+import java.nio.ByteBuffer;
 import java.sql.Date;
 import java.sql.Timestamp;
 import java.time.Instant;
@@ -33,6 +34,21 @@ public class GeneralUtils {
             return value;
         }
         return Array.get(Array.newInstance(type, 1), 0);
+    }
+
+    /** The type itself, or the class of its values if it is primitive */
+    public static Class<?> boxed(Class<?> type) {
+        return type.isPrimitive() ? defaultIfPrimitive(null, type).getClass() : type;
+    }
+
+    /** The value in a form that is equal whenever a database would find it equal */
+    public static Object toEqualityKey(Object value) {
+        return switch (value) {
+            case null -> null;
+            case BigDecimal number -> number.stripTrailingZeros();
+            case byte[] bytes -> ByteBuffer.wrap(bytes);
+            default -> value;
+        };
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})

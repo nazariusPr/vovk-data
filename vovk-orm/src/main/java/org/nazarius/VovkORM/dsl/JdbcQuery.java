@@ -1,8 +1,10 @@
 package org.nazarius.VovkORM.dsl;
 
+import java.util.ArrayList;
 import java.util.List;
 import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.dsl.AbstractQuery;
+import org.nazarius.VovkDataCore.dsl.Aggregate;
 import org.nazarius.VovkDataCore.dsl.Sort;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
@@ -66,6 +68,45 @@ public class JdbcQuery<T> extends AbstractQuery<T> {
         }
 
         return Long.parseLong(String.valueOf(value));
+    }
+
+    @Override
+    protected List<Row> aggregate(List<ColumnMetadata> columns, List<Aggregate<?>> aggregates) {
+        List<Column> selected = new ArrayList<>();
+        for (ColumnMetadata column : columns) {
+            selected.add(Column.name(column.getColumnName()).alias("g" + selected.size()));
+        }
+        for (Aggregate<?> aggregate : aggregates) {
+            selected.add(toColumn(aggregate).alias("a" + selected.size()));
+        }
+
+        Select select = Select.select(selected.toArray(Column[]::new))
+                .from(metadata.getTableName())
+                .groupBy(columns.stream().map(ColumnMetadata::getColumnName).toArray(String[]::new));
+        Where whereClause = DslTranslator.toWhere(getCondition(), metadata);
+        if (whereClause != null) {
+            select = select.where(whereClause);
+        }
+        return entityManager.fetchStore(select).rows();
+    }
+
+    private Column toColumn(Aggregate<?> aggregate) {
+        if (aggregate.getFunction() == Aggregate.Function.COUNT) {
+            return Column.name("*").count();
+        }
+        Column column = Column.name(DslTranslator.resolveColumn(aggregate.getField(), metadata));
+        return switch (aggregate.getFunction()) {
+            case SUM -> column.sum();
+            case AVG -> column.avg();
+            case MIN -> column.min();
+            case MAX -> column.max();
+            case COUNT -> throw new IllegalStateException("Handled above");
+        };
+    }
+
+    @Override
+    protected <E> AbstractQuery<E> queryFor(Class<E> entity) {
+        return entityManager.query(entity);
     }
 
     @Override

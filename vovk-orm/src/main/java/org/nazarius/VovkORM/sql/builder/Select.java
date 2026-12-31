@@ -19,6 +19,7 @@ public class Select implements SQLBuilder {
     private String alias;
     private final Set<Join> joins = new LinkedHashSet<>();
     private Where where;
+    private final Set<String> groupBy = new LinkedHashSet<>();
     private long limit;
     private long offset;
     private final Set<String> orderBy = new LinkedHashSet<>();
@@ -67,6 +68,11 @@ public class Select implements SQLBuilder {
 
     public Select where(Where where) {
         this.where = where;
+        return this;
+    }
+
+    public Select groupBy(String... cols) {
+        groupBy.addAll(Arrays.asList(cols));
         return this;
     }
 
@@ -129,6 +135,10 @@ public class Select implements SQLBuilder {
 
         if (where != null) {
             query.append(" ").append(where.render(values));
+        }
+
+        if (!groupBy.isEmpty()) {
+            query.append(" GROUP BY ").append(String.join(", ", groupBy));
         }
 
         if (!orderBy.isEmpty()) {

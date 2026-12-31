@@ -2,8 +2,6 @@ package org.nazarius.VovkDataCore.engine.validator;
 
 import static org.nazarius.VovkDataCore.utils.MetadataUtils.requirePrimaryKey;
 
-import java.math.BigDecimal;
-import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -17,6 +15,7 @@ import org.nazarius.VovkDataCore.engine.mapper.DataRow;
 import org.nazarius.VovkDataCore.engine.transfer.RowImporter;
 import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
+import org.nazarius.VovkDataCore.utils.GeneralUtils;
 
 /**
  * Keeps the values of unique columns unique in storages that do not do so themselves. As in SQL, null can repeat.
@@ -89,15 +88,9 @@ public final class UniqueColumns {
         }
     }
 
-    /** The value in a form that is equal whenever a database would find it equal */
     private Object valueOf(Row row, ColumnMetadata column) {
-        return switch (column.read(row)) {
-            case null -> null;
-            case String text -> emptyIsNull && text.isEmpty() ? null : text;
-            case BigDecimal number -> number.stripTrailingZeros();
-            case byte[] bytes -> ByteBuffer.wrap(bytes);
-            case Object value -> value;
-        };
+        Object value = column.read(row);
+        return emptyIsNull && "".equals(value) ? null : GeneralUtils.toEqualityKey(value);
     }
 
     private String describe(Row row) {
