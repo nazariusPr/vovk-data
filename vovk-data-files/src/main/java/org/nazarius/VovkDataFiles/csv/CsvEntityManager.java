@@ -12,13 +12,13 @@ import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.dsl.AbstractQuery;
 import org.nazarius.VovkDataCore.dsl.DataStoreQuery;
-import org.nazarius.VovkDataCore.engine.cache.L1CacheManager;
 import org.nazarius.VovkDataCore.engine.mapper.DefaultEntityMapper;
 import org.nazarius.VovkDataCore.engine.relation.CascadeExecutor;
 import org.nazarius.VovkDataCore.engine.relation.RelationOperations;
 import org.nazarius.VovkDataCore.engine.relation.RelationalEntityMapper;
 import org.nazarius.VovkDataCore.engine.relation.StoreRelationOperations;
 import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
+import org.nazarius.VovkDataCore.engine.transaction.TransactionalManager;
 import org.nazarius.VovkDataCore.engine.validator.DefaultEntityValidator;
 import org.nazarius.VovkDataCore.enums.CascadeType;
 import org.nazarius.VovkDataCore.enums.SchemaMode;
@@ -28,8 +28,10 @@ import org.nazarius.VovkDataCore.utils.Page;
 import org.nazarius.VovkDataCore.utils.Pageable;
 import org.nazarius.VovkDataFiles.api.FileEntityManager;
 import org.nazarius.VovkDataFiles.api.FileRegistry;
+import org.nazarius.VovkDataFiles.api.FileTransaction;
 
-public class CsvEntityManager extends L1CacheManager implements FileEntityManager<CsvFileDescriptor> {
+public class CsvEntityManager extends TransactionalManager<FileTransaction<CsvFileDescriptor>>
+        implements FileEntityManager<CsvFileDescriptor> {
 
     private final EntityScanner scanner;
     private final EntityMapper mapper;
@@ -259,7 +261,13 @@ public class CsvEntityManager extends L1CacheManager implements FileEntityManage
     }
 
     private int cascading(ToIntFunction<CascadeExecutor> action) {
-        return CascadeExecutor.run(relations, this::cacheClear, action);
+        return cascade(relations, action);
+    }
+
+    @Override
+    protected FileTransaction<CsvFileDescriptor> openScope() {
+        return new FileTransaction<>(
+                (descriptor, path) -> new CsvFileDescriptor(path, descriptor.hasHeader(), descriptor.getDelimiter()));
     }
 
     private List<Row> findRelated(
@@ -268,6 +276,8 @@ public class CsvEntityManager extends L1CacheManager implements FileEntityManage
     }
 
     private <T> CsvFileDescriptor descriptorFor(Class<T> clazz) {
-        return files.find(scanner.scan(clazz));
+        CsvFileDescriptor descriptor = files.find(scanner.scan(clazz));
+        FileTransaction<CsvFileDescriptor> transaction = currentScope();
+        return transaction == null ? descriptor : transaction.workingCopy(descriptor);
     }
 }

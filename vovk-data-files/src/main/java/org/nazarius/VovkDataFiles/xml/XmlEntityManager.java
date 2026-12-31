@@ -12,13 +12,13 @@ import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.dsl.AbstractQuery;
 import org.nazarius.VovkDataCore.dsl.DataStoreQuery;
-import org.nazarius.VovkDataCore.engine.cache.L1CacheManager;
 import org.nazarius.VovkDataCore.engine.mapper.DefaultEntityMapper;
 import org.nazarius.VovkDataCore.engine.relation.CascadeExecutor;
 import org.nazarius.VovkDataCore.engine.relation.RelationOperations;
 import org.nazarius.VovkDataCore.engine.relation.RelationalEntityMapper;
 import org.nazarius.VovkDataCore.engine.relation.StoreRelationOperations;
 import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
+import org.nazarius.VovkDataCore.engine.transaction.TransactionalManager;
 import org.nazarius.VovkDataCore.engine.validator.DefaultEntityValidator;
 import org.nazarius.VovkDataCore.enums.CascadeType;
 import org.nazarius.VovkDataCore.enums.SchemaMode;
@@ -28,8 +28,10 @@ import org.nazarius.VovkDataCore.utils.Page;
 import org.nazarius.VovkDataCore.utils.Pageable;
 import org.nazarius.VovkDataFiles.api.FileEntityManager;
 import org.nazarius.VovkDataFiles.api.FileRegistry;
+import org.nazarius.VovkDataFiles.api.FileTransaction;
 
-public class XmlEntityManager extends L1CacheManager implements FileEntityManager<XmlFileDescriptor> {
+public class XmlEntityManager extends TransactionalManager<FileTransaction<XmlFileDescriptor>>
+        implements FileEntityManager<XmlFileDescriptor> {
 
     private final EntityScanner scanner;
     private final EntityMapper mapper;
@@ -258,7 +260,12 @@ public class XmlEntityManager extends L1CacheManager implements FileEntityManage
     }
 
     private int cascading(ToIntFunction<CascadeExecutor> action) {
-        return CascadeExecutor.run(relations, this::cacheClear, action);
+        return cascade(relations, action);
+    }
+
+    @Override
+    protected FileTransaction<XmlFileDescriptor> openScope() {
+        return new FileTransaction<>((descriptor, path) -> new XmlFileDescriptor(path, descriptor.getRowElementName()));
     }
 
     private List<Row> findRelated(
@@ -267,6 +274,8 @@ public class XmlEntityManager extends L1CacheManager implements FileEntityManage
     }
 
     private <T> XmlFileDescriptor descriptorFor(Class<T> clazz) {
-        return files.find(scanner.scan(clazz));
+        XmlFileDescriptor descriptor = files.find(scanner.scan(clazz));
+        FileTransaction<XmlFileDescriptor> transaction = currentScope();
+        return transaction == null ? descriptor : transaction.workingCopy(descriptor);
     }
 }

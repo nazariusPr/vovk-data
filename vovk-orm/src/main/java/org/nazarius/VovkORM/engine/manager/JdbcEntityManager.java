@@ -9,7 +9,6 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.ToIntBiFunction;
 import javax.sql.DataSource;
@@ -19,11 +18,11 @@ import org.nazarius.VovkDataCore.api.EntityScanner;
 import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.dsl.AbstractQuery;
-import org.nazarius.VovkDataCore.engine.cache.L1CacheManager;
 import org.nazarius.VovkDataCore.engine.mapper.DefaultEntityMapper;
 import org.nazarius.VovkDataCore.engine.relation.CascadeExecutor;
 import org.nazarius.VovkDataCore.engine.relation.RelationalEntityMapper;
 import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
+import org.nazarius.VovkDataCore.engine.transaction.TransactionalManager;
 import org.nazarius.VovkDataCore.engine.validator.DefaultEntityValidator;
 import org.nazarius.VovkDataCore.enums.CascadeType;
 import org.nazarius.VovkDataCore.enums.SchemaMode;
@@ -40,6 +39,7 @@ import org.nazarius.VovkORM.engine.persister.JdbcEntityPersister;
 import org.nazarius.VovkORM.engine.reader.JdbcEntityReader;
 import org.nazarius.VovkORM.engine.relation.JdbcRelationOperations;
 import org.nazarius.VovkORM.engine.schema.JdbcSchema;
+import org.nazarius.VovkORM.engine.transaction.JdbcTransaction;
 import org.nazarius.VovkORM.sql.builder.Delete;
 import org.nazarius.VovkORM.sql.builder.Select;
 import org.nazarius.VovkORM.sql.builder.Update;
@@ -47,7 +47,7 @@ import org.nazarius.VovkORM.sql.common.Where;
 import org.nazarius.VovkORM.sql.dialect.Dialect;
 import org.nazarius.VovkORM.sql.dialect.DialectFactory;
 
-public class JdbcEntityManager extends L1CacheManager implements SqlEntityManager {
+public class JdbcEntityManager extends TransactionalManager<JdbcTransaction> implements SqlEntityManager {
     private final DataSource dataSource;
     private final EntityScanner scanner;
     private final SqlEntityReader reader;
@@ -323,8 +323,18 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
     // Must be called before a connection is taken, see JdbcSchema.prepare
     private <T> TableMetadata<T> metadataOf(Class<T> clazz) {
         TableMetadata<T> metadata = scanner.scan(clazz);
-        schema.prepare(metadata);
+        JdbcTransaction transaction = currentScope();
+        if (transaction != null && transaction.isStarted()) {
+            schema.requirePrepared(metadata, transaction.getConnection());
+        } else {
+            schema.prepare(metadata);
+        }
         return metadata;
+    }
+
+    @Override
+    protected JdbcTransaction openScope() {
+        return new JdbcTransaction(dataSource);
     }
 
     private <T> int deleteCascading(Where where, TableMetadata<T> metadata) {
@@ -344,24 +354,8 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
     }
 
     private int cascading(ToIntBiFunction<Connection, CascadeExecutor> action) {
-        AtomicReference<CascadeExecutor> started = new AtomicReference<>();
-        try {
-            return withTransaction(conn -> {
-                CascadeExecutor cascade = new CascadeExecutor(new JdbcRelationOperations(conn, reader, persister));
-                started.set(cascade);
-                return action.applyAsInt(conn, cascade);
-            });
-        } catch (RuntimeException | Error e) {
-            if (started.get() != null) {
-                started.get().restoreKeys();
-            }
-            throw e;
-        } finally {
-            // Only after the commit: until then other threads still read, and would cache, the old state
-            if (started.get() != null) {
-                started.get().getRelatedClasses().forEach(this::cacheClear);
-            }
-        }
+        return inTransaction(() -> withConnection(conn -> cascade(
+                new JdbcRelationOperations(conn, reader, persister), cascade -> action.applyAsInt(conn, cascade))));
     }
 
     // For lazy entities, which are loaded after the connection that found them is closed
@@ -381,35 +375,15 @@ public class JdbcEntityManager extends L1CacheManager implements SqlEntityManage
     }
 
     private <T> T withConnection(Function<Connection, T> action) {
+        JdbcTransaction transaction = currentScope();
+        if (transaction != null) {
+            return action.apply(transaction.getConnection());
+        }
+
         try (Connection conn = dataSource.getConnection()) {
             return action.apply(conn);
         } catch (SQLException e) {
             throw new DataAccessException("Failed to execute action with connection", e);
-        }
-    }
-
-    private <T> T withTransaction(Function<Connection, T> action) {
-        try (Connection conn = dataSource.getConnection()) {
-            boolean autoCommit = conn.getAutoCommit();
-            conn.setAutoCommit(false);
-            try {
-                T result = action.apply(conn);
-                conn.commit();
-                return result;
-            } catch (RuntimeException | SQLException | Error e) {
-                // Errors too: restoring auto-commit below would otherwise commit the partial work
-                try {
-                    conn.rollback();
-                } catch (SQLException rollbackFailure) {
-                    e.addSuppressed(rollbackFailure);
-                }
-                throw e;
-            } finally {
-                // Pooled connections are reused, so hand them back as they came
-                conn.setAutoCommit(autoCommit);
-            }
-        } catch (SQLException e) {
-            throw new DataAccessException("Transaction failed", e);
         }
     }
 }

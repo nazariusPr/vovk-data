@@ -20,9 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.function.Consumer;
 import java.util.function.Supplier;
-import java.util.function.ToIntFunction;
 import java.util.stream.Collectors;
 import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.enums.CascadeType;
@@ -49,17 +47,6 @@ public final class CascadeExecutor {
 
     public CascadeExecutor(RelationOperations operations) {
         this.operations = operations;
-    }
-
-    /** Runs an action without a transaction, reporting the classes of related entities that may have changed */
-    public static int run(
-            RelationOperations operations, Consumer<Class<?>> onChange, ToIntFunction<CascadeExecutor> action) {
-        CascadeExecutor cascade = new CascadeExecutor(operations);
-        try {
-            return action.applyAsInt(cascade);
-        } finally {
-            cascade.getRelatedClasses().forEach(onChange);
-        }
     }
 
     /** Classes of the related entities that may have been changed */

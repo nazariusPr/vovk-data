@@ -18,6 +18,7 @@ import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataInMemory.api.InMemoryEntityPersister;
 import org.nazarius.VovkDataInMemory.api.Storage;
 import org.nazarius.VovkDataInMemory.api.Table;
+import org.nazarius.VovkDataInMemory.internal.TableLocks;
 
 public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
     private final EntityValidator validator;
@@ -37,13 +38,13 @@ public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
     @Override
     public <T> int delete(Storage storage, TableMetadata<T> metadata) {
         Table table = requireTable(storage, metadata);
-        return table.deleteWhere(entity -> true);
+        return TableLocks.withLock(table, () -> table.deleteWhere(entity -> true));
     }
 
     @Override
     public <T> int deleteById(Storage storage, TableMetadata<T> metadata, Object id) {
         Table table = requireTable(storage, metadata);
-        return table.deleteById(id);
+        return TableLocks.withLock(table, () -> table.deleteById(id));
     }
 
     @Override
@@ -54,12 +55,13 @@ public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
 
         Table table = requireTable(storage, metadata);
 
-        int count = 0;
-        for (Object id : ids) {
-            count += table.deleteById(id);
-        }
-
-        return count;
+        return TableLocks.withLock(table, () -> {
+            int count = 0;
+            for (Object id : ids) {
+                count += table.deleteById(id);
+            }
+            return count;
+        });
     }
 
     @Override
@@ -70,7 +72,7 @@ public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
         Object id = requirePrimaryKeyValue(metadata, entity);
         Row row = mapper.mapToRow(entity, metadata);
 
-        return table.update(id, row);
+        return TableLocks.withLock(table, () -> table.update(id, row));
     }
 
     @Override
@@ -88,9 +90,7 @@ public class DefaultInMemoryEntityPersister implements InMemoryEntityPersister {
         Table table = requireTable(storage, metadata);
 
         // ID generation and insertion must not interleave, or two saves get the same ID
-        synchronized (table) {
-            return insertInto(table, metadata, entities);
-        }
+        return TableLocks.withLock(table, () -> insertInto(table, metadata, entities));
     }
 
     private <T> int insertInto(Table table, TableMetadata<T> metadata, Collection<T> entities) {
