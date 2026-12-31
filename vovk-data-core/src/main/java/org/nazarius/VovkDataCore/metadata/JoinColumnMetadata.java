@@ -43,7 +43,11 @@ public class JoinColumnMetadata extends ColumnMetadata {
             }
             return null;
         }
+        return keyOf(related);
+    }
 
+    /** Primary key of an entity that this relationship can refer to */
+    public Object keyOf(Object related) {
         if (!MetadataUtils.hasPrimaryKeyValue(targetKey, related)) {
             throw new IllegalStateException("Relationship " + describe()
                     + " refers to an entity that is not saved yet. Save it first or add CascadeType.PERSIST");

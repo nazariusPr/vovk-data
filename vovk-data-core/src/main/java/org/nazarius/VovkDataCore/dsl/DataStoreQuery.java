@@ -7,6 +7,7 @@ import org.nazarius.VovkDataCore.api.DataStore;
 import org.nazarius.VovkDataCore.api.EntityManager;
 import org.nazarius.VovkDataCore.api.EntityMapper;
 import org.nazarius.VovkDataCore.api.Row;
+import org.nazarius.VovkDataCore.metadata.ColumnMetadata;
 import org.nazarius.VovkDataCore.metadata.TableMetadata;
 import org.nazarius.VovkDataCore.utils.Page;
 import org.nazarius.VovkDataCore.utils.Pageable;
@@ -57,6 +58,19 @@ public class DataStoreQuery<T> extends AbstractQuery<T> {
         Predicate<Row> predicate = ConditionEvaluator.toPredicate(getCondition());
 
         return rows.stream().filter(predicate).count();
+    }
+
+    @Override
+    protected List<Row> aggregate(List<ColumnMetadata> columns, List<Aggregate<?>> aggregates) {
+        List<Row> matching = manager.fetchStore(clazz).rows().stream()
+                .filter(ConditionEvaluator.toPredicate(getCondition()))
+                .toList();
+        return AggregateEvaluator.evaluate(matching, columns, aggregates);
+    }
+
+    @Override
+    protected <E> AbstractQuery<E> queryFor(Class<E> entity) {
+        return manager.query(entity);
     }
 
     @Override
