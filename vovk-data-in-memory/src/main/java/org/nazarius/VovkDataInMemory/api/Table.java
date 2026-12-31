@@ -33,6 +33,17 @@ public interface Table {
 
     DataStore fetchStore();
 
+    /** Stores the new row for every ID, or deletes it if the row is null */
+    default void applyChanges(Map<Object, Row> changes) {
+        changes.forEach((id, row) -> {
+            if (row == null) {
+                deleteById(id);
+            } else if (update(id, row) == 0) {
+                insert(id, row);
+            }
+        });
+    }
+
     default int count() {
         return findAll().size();
     }

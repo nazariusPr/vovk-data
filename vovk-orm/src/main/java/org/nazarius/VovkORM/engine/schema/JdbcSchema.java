@@ -4,6 +4,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -58,7 +59,7 @@ public class JdbcSchema {
                 boolean autoCommit = connection.getAutoCommit();
                 connection.setAutoCommit(true);
                 try {
-                    Preparation preparation = new Preparation(connection);
+                    Preparation preparation = new Preparation(connection, null);
                     preparation.visit(metadata);
                     preparation.addPostponedForeignKeys();
                     prepared.addAll(preparation.ready);
@@ -71,15 +72,32 @@ public class JdbcSchema {
         }
     }
 
+    /**
+     * Checks that the tables are ready, for an entity that is first used while a transaction is open. Creating them now
+     * could commit the transaction, or wait forever for a table that it has locked.
+     */
+    public void requirePrepared(TableMetadata<?> metadata, Connection transaction) {
+        // Not synchronized: a thread that creates tables may itself be waiting for this transaction
+        if (mode == SchemaMode.NONE || prepared.contains(metadata.getClazz())) {
+            return;
+        }
+        Preparation preparation = new Preparation(transaction, metadata.getClazz());
+        preparation.visit(metadata);
+        prepared.addAll(preparation.ready);
+    }
+
     private class Preparation {
         private final Connection connection;
+        // Set if nothing may be changed, because a transaction is open
+        private final Class<?> usedInTransaction;
         private final Set<Class<?>> visited = new HashSet<>();
         private final Set<Class<?>> ready = new HashSet<>();
         // Tables that refer to each other cannot all be created with their foreign keys
         private final List<String> postponedForeignKeys = new ArrayList<>();
 
-        Preparation(Connection connection) {
+        Preparation(Connection connection, Class<?> usedInTransaction) {
             this.connection = connection;
+            this.usedInTransaction = usedInTransaction;
         }
 
         void visit(TableMetadata<?> metadata) {
@@ -194,6 +212,7 @@ public class JdbcSchema {
 
         /** Lower-case names of the columns of a table, or null if there is no such table */
         private Set<String> findColumns(String table) {
+            Savepoint savepoint = usedInTransaction == null ? null : setSavepoint();
             // Unlike the driver's metadata, a query finds the table by the same rules as all later queries
             try (Statement statement = connection.createStatement();
                     ResultSet rs = statement.executeQuery("SELECT * FROM " + table + " WHERE 1 = 0")) {
@@ -204,6 +223,10 @@ public class JdbcSchema {
                 }
                 return columns;
             } catch (SQLException e) {
+                if (savepoint != null) {
+                    // PostgreSQL would reject everything else in the transaction after an error
+                    rollbackTo(savepoint);
+                }
                 // Class 42 is a wrong name or syntax; anything else, such as a lost connection, says nothing
                 if (e.getSQLState() != null && e.getSQLState().startsWith("42")) {
                     return null;
@@ -212,7 +235,28 @@ public class JdbcSchema {
             }
         }
 
+        private Savepoint setSavepoint() {
+            try {
+                return connection.setSavepoint();
+            } catch (SQLException e) {
+                throw new DataAccessException("Failed to set a savepoint", e);
+            }
+        }
+
+        private void rollbackTo(Savepoint savepoint) {
+            try {
+                connection.rollback(savepoint);
+            } catch (SQLException e) {
+                throw new DataAccessException("Failed to return to a savepoint", e);
+            }
+        }
+
         private void execute(String sql) {
+            if (usedInTransaction != null) {
+                throw new IllegalStateException("The tables of " + usedInTransaction.getSimpleName()
+                        + " have to be created or updated, but not in the middle of a transaction. Call register("
+                        + usedInTransaction.getSimpleName() + ".class) before it. Needed: " + sql);
+            }
             try (Statement statement = connection.createStatement()) {
                 statement.execute(sql);
             } catch (SQLException e) {

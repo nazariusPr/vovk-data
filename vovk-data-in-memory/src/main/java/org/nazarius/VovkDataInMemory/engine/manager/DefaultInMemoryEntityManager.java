@@ -12,7 +12,6 @@ import org.nazarius.VovkDataCore.api.EntityValidator;
 import org.nazarius.VovkDataCore.api.Row;
 import org.nazarius.VovkDataCore.dsl.AbstractQuery;
 import org.nazarius.VovkDataCore.dsl.DataStoreQuery;
-import org.nazarius.VovkDataCore.engine.cache.L1CacheManager;
 import org.nazarius.VovkDataCore.engine.mapper.DataRow;
 import org.nazarius.VovkDataCore.engine.mapper.DefaultEntityMapper;
 import org.nazarius.VovkDataCore.engine.relation.CascadeExecutor;
@@ -20,6 +19,7 @@ import org.nazarius.VovkDataCore.engine.relation.RelationOperations;
 import org.nazarius.VovkDataCore.engine.relation.RelationalEntityMapper;
 import org.nazarius.VovkDataCore.engine.relation.StoreRelationOperations;
 import org.nazarius.VovkDataCore.engine.scanner.DefaultEntityScanner;
+import org.nazarius.VovkDataCore.engine.transaction.TransactionalManager;
 import org.nazarius.VovkDataCore.engine.validator.DefaultEntityValidator;
 import org.nazarius.VovkDataCore.enums.CascadeType;
 import org.nazarius.VovkDataCore.enums.SchemaMode;
@@ -33,8 +33,10 @@ import org.nazarius.VovkDataInMemory.api.InMemoryEntityReader;
 import org.nazarius.VovkDataInMemory.api.Storage;
 import org.nazarius.VovkDataInMemory.engine.persister.DefaultInMemoryEntityPersister;
 import org.nazarius.VovkDataInMemory.engine.reader.DefaultInMemoryEntityReader;
+import org.nazarius.VovkDataInMemory.internal.StorageTransaction;
 
-public class DefaultInMemoryEntityManager extends L1CacheManager implements InMemoryEntityManager {
+public class DefaultInMemoryEntityManager extends TransactionalManager<StorageTransaction>
+        implements InMemoryEntityManager {
 
     private final InMemoryEntityReader reader;
     private final InMemoryEntityPersister persister;
@@ -265,11 +267,17 @@ public class DefaultInMemoryEntityManager extends L1CacheManager implements InMe
         if (schemaMode != SchemaMode.NONE && !storage.hasTable(tableName)) {
             storage.registerTable(tableName);
         }
-        return storage;
+        StorageTransaction transaction = currentScope();
+        return transaction == null ? storage : transaction;
+    }
+
+    @Override
+    protected StorageTransaction openScope() {
+        return new StorageTransaction(storage);
     }
 
     private int cascading(ToIntFunction<CascadeExecutor> action) {
-        return CascadeExecutor.run(relations, this::cacheClear, action);
+        return cascade(relations, action);
     }
 
     private List<Row> findRelated(

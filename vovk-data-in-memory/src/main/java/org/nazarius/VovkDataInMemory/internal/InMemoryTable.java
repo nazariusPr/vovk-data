@@ -15,14 +15,33 @@ import org.nazarius.VovkDataInMemory.api.Table;
 
 public class InMemoryTable implements Table {
 
-    private final Map<Object, Row> storage;
+    // Replaced as a whole when a transaction is committed. Writes are synchronized, so that none gets lost then
+    private volatile Map<Object, Row> storage;
 
     public InMemoryTable() {
-        this.storage = new ConcurrentHashMap<>();
+        this(Map.of());
+    }
+
+    InMemoryTable(Map<Object, Row> rows) {
+        this.storage = new ConcurrentHashMap<>(rows);
+    }
+
+    /** Readers see either none of the changes or all of them */
+    @Override
+    public synchronized void applyChanges(Map<Object, Row> changes) {
+        Map<Object, Row> changed = new ConcurrentHashMap<>(storage);
+        changes.forEach((id, row) -> {
+            if (row == null) {
+                changed.remove(id);
+            } else {
+                changed.put(id, row);
+            }
+        });
+        storage = changed;
     }
 
     @Override
-    public int insert(Object id, Row row) {
+    public synchronized int insert(Object id, Row row) {
         if (storage.putIfAbsent(id, row) != null) {
             throw new IllegalStateException("Duplicate id: " + id);
         }
@@ -30,7 +49,7 @@ public class InMemoryTable implements Table {
     }
 
     @Override
-    public int insertAll(Map<Object, Row> rowsWithIds) {
+    public synchronized int insertAll(Map<Object, Row> rowsWithIds) {
         int count = 0;
         for (Map.Entry<Object, Row> entry : rowsWithIds.entrySet()) {
             count += insert(entry.getKey(), entry.getValue());
@@ -39,25 +58,25 @@ public class InMemoryTable implements Table {
     }
 
     @Override
-    public int update(Object id, Row row) {
+    public synchronized int update(Object id, Row row) {
         // Atomic, so a concurrent delete cannot be undone by this update
         return storage.replace(id, row) != null ? 1 : 0;
     }
 
     @Override
-    public int delete(Row row) {
+    public synchronized int delete(Row row) {
         // delete by value (linear scan)
         boolean removed = storage.values().removeIf(r -> r.equals(row));
         return removed ? 1 : 0;
     }
 
     @Override
-    public int deleteById(Object id) {
+    public synchronized int deleteById(Object id) {
         return storage.remove(id) != null ? 1 : 0;
     }
 
     @Override
-    public int deleteWhere(Predicate<Row> predicate) {
+    public synchronized int deleteWhere(Predicate<Row> predicate) {
         int count = 0;
         Iterator<Map.Entry<Object, Row>> it = storage.entrySet().iterator();
         while (it.hasNext()) {
